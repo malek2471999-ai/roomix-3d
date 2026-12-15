@@ -1,32 +1,43 @@
-# React + TypeScript + Vite
+﻿# Roomix 3D
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Roomix 3D is a local-first 3D room planning web app built with React, TypeScript, Vite, Tailwind CSS, Three.js, React Three Fiber, Drei, Zustand, and IndexedDB.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Project management (local):** create, rename, duplicate, delete, save, and reopen room projects in the browser (IndexedDB).
+- **3D room editor:** real-time 3D room with adjustable width/length/height, orbit camera, first-person walk mode (WASD + drag look), grid and measurement overlay.
+- **Furniture system:** 3D furniture items (sofa, beds, tables, desk, storage, lamps, doors/windows, decor). Add, move (drag), rotate, scale, recolor, duplicate, delete.
+- **Materials & lighting:** wall colors, floor materials (oak/light oak/walnut/tile/marble/carpet/concrete), day/night lighting.
+- **Design styles:** Original, Modern, Minimalist, Industrial, Luxury, Scandinavian (applies room/furniture styling).
+- **Scan / upload workflow (honest):** upload photos/video, media validation and analysis status, manual room setup fallback, and import of reconstructed `.glb/.gltf` models.  
+  *Note:* automatic photogrammetry/Gaussian-splat reconstruction is not connected to a cloud service in this local MVP; no fake reconstruction results are generated.
+- **Exports:** PNG screenshot, GLB export, JSON project export, measurements report (.txt).
 
-## React Compiler
+## Tech Stack
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- React + TypeScript + Vite
+- Tailwind CSS
+- Three.js + @react-three/fiber + @react-three/drei
+- Zustand (state)
+- IndexedDB via `idb-keyval` (local persistence)
 
-## Expanding the Oxlint configuration
+## Getting Started
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Then open the local URL shown by Vite (e.g. `http://127.0.0.1:5173`).
+
+## Build
+
+```bash
+npm run build
+npm run preview
+```
+
+## Notes
+
+- Projects/media are stored locally in your browser.
+- For best results, use manual dimensions or import a reconstructed GLB model.
