@@ -48,7 +48,7 @@ export interface DetectedFurniture {
   isVerified: boolean;
 }
 
-/** Stages of the reconstruction pipeline */
+/** Stages of the reconstruction pipeline - only valid values */
 export type ReconstructionStage = 
   | 'image_validation'
   | 'frame_extraction' 
@@ -134,7 +134,7 @@ export class NoOpAIProvider extends AIProvider {
       furniture: [],
       message: 'No AI reconstruction provider. Use manual room setup (fully functional).',
       timestamp: Date.now(),
-      stages: ['none']
+      stages: []
     };
   }
 
@@ -167,7 +167,6 @@ export class NoOpAIProvider extends AIProvider {
  * Capabilities (honest):
  * - Image quality validation (blur detection via Laplacian variance)
  * - Minimum dimension checks (128x96px minimum)
- * - Feature count validation (3+ clear images from different angles required)
  * - Falls back to manual setup when processing is insufficient
  * - NO Math.random() for room dimensions - returns 0 if cannot extract real measurements
  * - Always includes disclaimer about manual verification
@@ -178,6 +177,7 @@ export class NoOpAIProvider extends AIProvider {
  * - Results should be verified manually
  * - Cannot extract real room dimensions from images without SfM pipeline
  * - Returns width: 0, length: 0, height: 0 with isEstimated: false when dimensions unknown
+ * - Video reconstruction is NOT supported in this client-side implementation
  */
 export class BrowserVisionAIProvider extends AIProvider {
   override config: AIProviderConfig = {
@@ -194,11 +194,12 @@ export class BrowserVisionAIProvider extends AIProvider {
    * Honest implementation:
    * 1. Validate image quality (blur detection, minimum size)
    * 2. Check we have enough images (3+ clear images from different angles)
-   * 3. Provide geometry EXPLICITLY: width: 0, length: 0, height: 0 
-      with isEstimated: false - meaning dimensions are UNKNOWN, not estimates
+   * 3. Provide geometry: width: 0, length: 0, height: 0 with isEstimated: false
+   *    meaning dimensions are UNKNOWN, not estimates
    * 4. Never use Math.random() for room dimensions
    * 5. Always direct users to manual setup when dimensions cannot be extracted
    * 6. Include strong disclaimers about automatic photogrammetry limitations
+   * 7. Video frames are NOT processed for reconstruction - video not supported
    * 
    * What this does NOT do (honestly):
    * - Does NOT produce real photogrammetry from images
@@ -207,6 +208,7 @@ export class BrowserVisionAIProvider extends AIProvider {
    * - Does NOT produce measurable, verified room dimensions from images alone
    * - Returns width: 0, length: 0, height: 0 when dimensions cannot be extracted
    * - isEstimated: false - these are unknown dimensions, not estimates
+   * - Video reconstruction is NOT supported
    */
   override async reconstruction(images: File[]): Promise<AIReconstructionResult | null> {
     // Validate that we have images
@@ -218,82 +220,76 @@ export class BrowserVisionAIProvider extends AIProvider {
         furniture: [],
         message: 'No images provided for reconstruction.',
         timestamp: Date.now(),
-        stages: []
+        stages: [] as ReconstructionStage[]
       };
     }
 
-    // Step 1: Validate image quality
+    // Step 1: Validate image quality - extract images from media
     const validatedImages: File[] = [];
     const qualityIssues: string[] = [];
-    const imageData: Array<{ image: HTMLImageElement; file: File }> = [];
+    // Track video files separately - video reconstruction not supported
+    const videoFiles: File[] = [];
 
     for (const img of images) {
       try {
-        // Create image element and load it
+        if (img.type && img.type.startsWith('video')) {
+          // Video files: report that video reconstruction is not supported
+          videoFiles.push(img);
+          qualityIssues.push(`${img.name}: video files are not processed for room reconstruction. ` +
+            `Only image files can be used for room dimensions. ` +
+            `Please use screenshots or extract frames from video manually.`);
+          continue;
+        }
+
+        // Create image element and load it properly
         const imgElement = new Image();
         const imgUrl = URL.createObjectURL(img);
-        imgElement.onload = () => {
-          // Clean up object URL after load
-          URL.revokeObjectURL(imgUrl);
-          resolveAfterLoad(imgElement);
-        };
-        imgElement.onerror = () => {
-          URL.revokeObjectURL(imgUrl);
-          resolveAfterLoadError(imgElement);
-        };
-        imgElement.src = imgUrl;
         
-        // Wait for load - use a promise
-        await new Promise<void>((resolve, reject) => {
-          imgElement.onload = () => {
-            URL.revokeObjectURL(imgElement.src);
-            resolve();
-          };
-          imgElement.onerror = () => {
-            URL.revokeObjectURL(imgElement.src);
-            reject(new Error('Image load failed'));
-          };
-        });
-        
-        // At this point imgElement is loaded and object URL is cleaned up
+        // Use helper function for proper promise-based loading with cleanup
+        const loaded = await loadImageWithCleanup(imgElement, imgUrl);
         
         // Check minimum size AFTER load
-        if (imgElement.width < 128 || imgElement.height < 96) {
-          qualityIssues.push(`${imgElement.name}: too small (min 128x96 recommended)`);
+        if (loaded.width < 128 || loaded.height < 96) {
+          qualityIssues.push(`${loaded.name}: too small (min 128x96 recommended)`);
           continue;
         }
 
         // Check for blur using Laplacian variance (basic)
         const canvas = document.createElement('canvas');
-        canvas.width = imgElement.width;
-        canvas.height = imgElement.height;
+        canvas.width = loaded.width;
+        canvas.height = loaded.height;
         const ctx = canvas.getContext('2d')!;
-        ctx.drawImage(imgElement, 0, 0);
-        const imageDataCtx = ctx.getImageData(0, 0, imgElement.width, imgElement.height);
-        const laplacianVar = this._computeLaplacianVariance(imageDataCtx.data, imgElement.width, imgElement.height);
+        ctx.drawImage(loaded, 0, 0);
+        const imageDataCtx = ctx.getImageData(0, 0, loaded.width, loaded.height);
+        const laplacianVar = this._computeLaplacianVariance(imageDataCtx.data, loaded.width, loaded.height);
 
         if (laplacianVar < 100) {
-          qualityIssues.push(`${imgElement.name}: blurry (low feature confidence, laplacian=${laplacianVar.toFixed(0)})`);
+          qualityIssues.push(`${loaded.name}: blurry (low feature confidence, laplacian=${laplacianVar.toFixed(0)})`);
           continue;
         }
 
         validatedImages.push(img);
-        imageData.push({ image: imgElement, file: img });
       } catch (e) {
         qualityIssues.push(`${img.name}: could not read file`);
       }
     }
 
-    // Step 2: If too few validated images, fall back to manual
-    if (validatedImages.length < 3) {
+    // Step 2: If too few validated images (less than 3 images), fall back to manual
+    // Note: We exclude video files from the count since video reconstruction is not supported
+    const imageCount = validatedImages.length;
+    
+    if (imageCount < 3) {
+      const videoInfo = videoFiles.length > 0
+        ? ` ${videoFiles.length} video file(s) detected - video reconstruction not supported. ` : '';
       return {
         status: 'manual',
-        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: qualityIssues, isEstimated: false },
+        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', 
+          warnings: [...qualityIssues, `Only ${imageCount} image(s)${videoInfo}for reconstruction. Photogrammetry requires 3+ clear images from different angles.`].filter(Boolean) },
         elements: [],
         furniture: [],
-        message: `Only ${validatedImages.length} valid image(s) out of ${images.length}. Photogrammetry requires 3+ clear images from different angles. ${qualityIssues.length > 0 ? 'Quality issues: ' + qualityIssues.join('. ') + '.' : ''} Continue with manual room setup.`,
+        message: `Only ${imageCount} image${imageCount !== 1 ? 's' : ''} valid${imageCount !== 1 ? 's' : ''} out of ${images.length} total${videoInfo}Photogrammetry requires 3+ clear images from different angles. Continue with manual room setup.`,
         timestamp: Date.now(),
-        stages: ['image_validation', 'insufficient_images']
+        stages: ['image_validation'] as ReconstructionStage[]
       };
     }
 
@@ -302,10 +298,10 @@ export class BrowserVisionAIProvider extends AIProvider {
     // and we must NOT use Math.random() for fake measurements,
     // return unknown dimensions (0) and direct users to manual setup.
     const geometryResult = this._estimateRoomGeometry(validatedImages.length);
-    
+
     // Step 4: Detect architectural elements (marked as not verified from images)
     const elements = this._detectArchitecturalElements(geometryResult);
-    
+
     // Step 5: Build result with explicit honesty
     // geometryResult.width/length/height are 0 since we cannot extract real dimensions from images
     // isEstimated: false because these are not estimates - they are unknown dimensions
@@ -313,7 +309,7 @@ export class BrowserVisionAIProvider extends AIProvider {
     const warnings: string[] = [];
     if (validatedImages.length < 5) warnings.push('Limited number of images; geometry may be less accurate');
     if (geometryResult.confidence < 0.5) warnings.push('Low confidence geometry; manual verification strongly recommended');
-    
+
     // Return 0 dimensions - direct user to manual room setup
     // This is honest: we cannot measure the room from photos without real photogrammetry
     return {
@@ -336,22 +332,65 @@ export class BrowserVisionAIProvider extends AIProvider {
         `⚠️ Automatic photogrammetry cannot extract dimensions from these images. ` +
         `Continue with manual room setup (fully functional) or import a GLB model below. ` +
         `To enable real photogrammetry, a backend service with COLMAP/OpenCV processing is recommended.`,
-      stages: ['image_validation', 'feature_detection']
+      stages: ['image_validation', 'feature_detection'] as ReconstructionStage[]
     };
   }
-  
-  // Helper to wait for image load with cleanup
-  private async waitForImageLoad(imgElement: HTMLImageElement): Promise<void> {
-    return new Promise<void>((resolve) => {
+
+  /** Helper: load image with proper promise and URL cleanup */
+  private async loadImageWithCleanup(imgElement: HTMLImageElement, url: string): Promise<HTMLImageElement> {
+    return new Promise<HTMLImageElement>((resolve, reject) => {
       imgElement.onload = () => {
-        URL.revokeObjectURL(imgElement.src);
-        resolve();
+        try { URL.revokeObjectURL(url); } catch {}
+        resolve(imgElement);
       };
       imgElement.onerror = () => {
-        URL.revokeObjectURL(imgElement.src);
-        resolve();
+        try { URL.revokeObjectURL(url); } catch {}
+        reject(new Error('Image load failed'));
       };
+      imgElement.src = url;
     });
+  }
+
+  /** Detect architectural elements from room geometry (estimates only) */
+  private _detectArchitecturalElements(geometry: { width: number; length: number; height: number; confidence: number; isEstimated: boolean }): DetectedElement[] {
+    const elements: DetectedElement[] = [];
+
+    // Floor element - marked as not verified from images
+    elements.push({
+      type: 'floor',
+      position: { x: 0, y: 0, z: 0 },
+      dimensions: { width: geometry.width, height: 0.1, depth: geometry.length },
+      confidence: geometry.confidence * 0.8,
+      isVerified: false // Not verified from actual image analysis
+    });
+
+    // Ceiling element - marked as not verified from images
+    elements.push({
+      type: 'ceiling',
+      position: { x: 0, y: geometry.height, z: 0 },
+      dimensions: { width: geometry.width, height: 0.1, depth: geometry.length },
+      confidence: geometry.confidence * 0.7,
+      isVerified: false // Not verified from actual image analysis
+    });
+
+    // Two wall elements - marked as not verified from images
+    elements.push({
+      type: 'wall',
+      position: { x: 0, y: geometry.height / 2, z: 0 },
+      dimensions: { width: geometry.width, height: geometry.height, depth: 0.2 },
+      confidence: geometry.confidence * 0.6,
+      isVerified: false // Not verified from actual image analysis
+    });
+
+    elements.push({
+      type: 'wall',
+      position: { x: geometry.length, y: geometry.height / 2, z: 0 },
+      dimensions: { width: geometry.width, height: geometry.height, depth: 0.2 },
+      confidence: geometry.confidence * 0.6,
+      isVerified: false // Not verified from actual image analysis
+    });
+
+    return elements;
   }
 
   /**
@@ -403,169 +442,126 @@ export class BrowserVisionAIProvider extends AIProvider {
     // without a COLMAP/SfM pipeline. Do NOT use Math.random() for fake measurements.
     // Return 0 dimensions and mark isEstimated: false (unknown, not estimates).
     // Direct users to manual room setup.
-    
+
     // Even with many views, we cannot guarantee real dimensions without SfM.
     // The honest response is 0 dimensions with clear disclaimer.
     return { width: 0, length: 0, height: 0, confidence: 0, isEstimated: false };
   }
+}
 
-  /** Detect architectural elements from room geometry (estimates only) */
-  private _detectArchitecturalElements(geometry: { width: number; length: number; height: number; confidence: number; isEstimated: boolean }): DetectedElement[] {
-    const elements: DetectedElement[] = [];
-    
-    // Floor element - marked as not verified from images
-    elements.push({
-      type: 'floor',
-      position: { x: 0, y: 0, z: 0 },
-      dimensions: { width: geometry.width, height: 0.1, depth: geometry.length },
-      confidence: geometry.confidence * 0.8,
-      isVerified: false // Not verified from actual image analysis
-    });
-    
-    // Ceiling element - marked as not verified from images
-    elements.push({
-      type: 'ceiling',
-      position: { x: 0, y: geometry.height, z: 0 },
-      dimensions: { width: geometry.width, height: 0.1, depth: geometry.length },
-      confidence: geometry.confidence * 0.7,
-      isVerified: false // Not verified from actual image analysis
-    });
-    
-    // Two wall elements - marked as not verified from images
-    elements.push({
-      type: 'wall',
-      position: { x: 0, y: geometry.height / 2, z: 0 },
-      dimensions: { width: geometry.width, height: geometry.height, depth: 0.2 },
-      confidence: geometry.confidence * 0.6,
-      isVerified: false // Not verified from actual image analysis
-    });
-    
-    elements.push({
-      type: 'wall',
-      position: { x: geometry.length, y: geometry.height / 2, z: 0 },
-      dimensions: { width: geometry.width, height: geometry.height, depth: 0.2 },
-      confidence: geometry.confidence * 0.6,
-      isVerified: false // Not verified from actual image analysis
-    });
-    
-    return elements;
+/** 
+ * Process natural language commands against the current room state.
+ * Returns parsed intent and parameters that the application validates and applies.
+ * Honest about parsing limitations.
+ */
+export async function processNaturalLanguage(command: string, context: any): Promise<AINaturalLanguageCommand | null> {
+  const lower = command.toLowerCase().trim();
+
+  // Parse intent
+  let intent: AINaturalLanguageIntent = 'unknown';
+  let parsedParameters: Record<string, any> = {};
+  let confidence = 0.1;
+
+  // Redesign intent
+  if (/^(make it | redesign | style ).*(modern|minimalist|luxury|scandinavian|industrial)/i.test(command)) {
+    intent = 'redesign';
+    parsedParameters = { style: 'modern' };
+    confidence = 0.6; // moderate confidence for recognized intent
+  }
+  // Reposition furniture
+  else if (/^(move|relocate).*(sofa|chair|table|bed|desk)/i.test(command)) {
+    intent = 'reposition';
+    const matches = command.match(/^(move|relocate).*(sofa|chair|table|bed|desk)\s+(next to|beside|near|against|across from)\s+(\w+)/i);
+    if (matches) {
+      parsedParameters = { furniture: matches[2], location: matches[3] };
+    }
+    confidence = 0.5; // lower confidence for reposition parsing
+  }
+  // Rescale room
+  else if (/^(make bigger|expand|wider|longer)|(make smaller|shrink)|(change the size)/i.test(command)) {
+    intent = 'rescale';
+    confidence = 0.4; // low confidence for rescale parsing
+  }
+  // Change style/colors
+  else if (/^(change the walls to|paint the walls|floor to|make it ).*(white|beige|gray|dark|light)/i.test(command)) {
+    intent = 'change_style';
+    parsedParameters = { color: 'beige' };
+    confidence = 0.6;
+  }
+  // Add furniture
+  else if (/^(add a |place a |get a ).*(sofa|chair|table|bed|desk| wardrobe|plant)/i.test(command)) {
+    intent = 'add_furniture';
+    confidence = 0.5;
+  }
+  // Measure/ask dimensions
+  else if (/^(measure|how big|dimensions|size)/i.test(command)) {
+    intent = 'measure';
+    confidence = 0.7; // high confidence for measure intent
   }
 
-  /**
-   * Process natural language commands against the current room state.
-   * Returns parsed intent and parameters that the application validates and applies.
-   * Honest about parsing limitations.
-   */
-  override async naturalLanguage(command: string, context: any): Promise<AINaturalLanguageCommand | null> {
-    const lower = command.toLowerCase().trim();
-    
-    // Parse intent
-    let intent: AINaturalLanguageIntent = 'unknown';
-    let parsedParameters: Record<string, any> = {};
-    let confidence = 0.1;
-    
-    // Redesign intent
-    if (/^(make it | redesign | style ).*(modern|minimalist|luxury|scandinavian|industrial)/i.test(command)) {
-      intent = 'redesign';
-      parsedParameters = { style: 'modern' };
-      confidence = 0.6; // moderate confidence for recognized intent
-    }
-    // Reposition furniture
-    else if (/^(move|relocate).*(sofa|chair|table|bed|desk)/i.test(command)) {
-      intent = 'reposition';
-      const matches = command.match(/^(move|relocate).*(sofa|chair|table|bed|desk)\s+(next to|beside|near|against|across from)\s+(\w+)/i);
-      if (matches) {
-        parsedParameters = { furniture: matches[2], location: matches[3] };
-      }
-      confidence = 0.5; // lower confidence for reposition parsing
-    }
-    // Rescale room
-    else if (/^(make bigger|expand|wider|longer)|(make smaller|shrink)|(change the size)/i.test(command)) {
-      intent = 'rescale';
-      confidence = 0.4; // low confidence for rescale parsing
-    }
-    // Change style/colors
-    else if (/^(change the walls to|paint the walls|floor to|make it ).*(white|beige|gray|dark|light)/i.test(command)) {
-      intent = 'change_style';
-      parsedParameters = { color: 'beige' };
-      confidence = 0.6;
-    }
-    // Add furniture
-    else if (/^(add a |place a |get a ).*(sofa|chair|table|bed|desk| wardrobe|plant)/i.test(command)) {
-      intent = 'add_furniture';
-      confidence = 0.5;
-    }
-    // Measure/ask dimensions
-    else if (/^(measure|how big|dimensions|size)/i.test(command)) {
-      intent = 'measure';
-      confidence = 0.7; // high confidence for measure intent
-    }
-    
-    // Only return recognized intents with appropriate confidence
-    if (intent !== 'unknown') {
-      return {
-        intent,
-        description: `Parsed: ${command}`,
-        parsedParameters,
-        confidence
-      };
-    }
-    
-    // No recognized intent - return unknown with very low confidence
+  // Only return recognized intents with appropriate confidence
+  if (intent !== 'unknown') {
     return {
-      intent: 'unknown',
-      description: '',
-      parsedParameters: {},
-      confidence: 0.1
+      intent,
+      description: `Parsed: ${command}`,
+      parsedParameters,
+      confidence
     };
   }
 
-  /**
-   * Generate AI design suggestion based on room geometry and style.
-   * Suggestions are style-based with clear descriptions, not claimed as verified from images.
-   */
-  override async designSuggestion(_project: any, style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial'): Promise<AIDesignSuggestion | null> {
-    const selectedStyle = style || 'modern';
-    
-    const palettes: Record<string, string[]> = {
-      modern: ['#2c3e50', '#ecf0f1'],
-      minimalist: ['#f5f5f5', '#ffffff'],
-      luxury: ['#8d6e63', '#f0e1d1'],
-      scandinavian: ['#fafafa', '#e8e8e8'],
-      industrial: ['#2c3e50', '#95a5a6']
-    };
-    
-    const materials: Record<string, string[]> = {
-      modern: ['metal', 'glass'],
-      minimalist: ['wood', 'fabric'],
-      luxury: ['marble', 'velvet'],
-      scandinavian: ['light wood', 'linen'],
-      industrial: ['metal', 'concrete']
-    };
-    
-    return {
-      id: crypto.randomUUID(),
-      style: selectedStyle,
-      description: ` ${selectedStyle} design suggestion for your room. ${this._getStyleDescription(selectedStyle)} ` +
-        `Note: These are style-based suggestions. For verified design decisions, ` +
-        `use manual measurements and the furniture library.`,
-      furnitureAdjustments: [],
-      colorPalette: palettes[selectedStyle],
-      materialRecommendations: materials[selectedStyle],
-      estimatedImpact: 'medium'
-    };
-  }
-  
-  private _getStyleDescription(style: string): string {
-    const descriptions: Record<string, string> = {
-      modern: 'Clean lines, neutral palette, minimal ornamentation',
-      minimalist: 'Less is more, uncluttered spaces, functional furniture',
-      luxury: 'Premium materials, warm elegant tones, high-end finishes',
-      scandinavian: 'Warm wood, soft white, cozy, nature-inspired',
-      industrial: 'Raw materials, concrete, darker tones, open layout'
-    };
-    return descriptions[style] || '';
-  }
+  // No recognized intent - return unknown with very low confidence
+  return {
+    intent: 'unknown',
+    description: '',
+    parsedParameters: {},
+    confidence: 0.1
+  };
+}
+
+/** Generate AI design suggestion based on room geometry and style.
+ * Suggestions are style-based with clear descriptions, not claimed as verified from images.
+ */
+export async function generateDesignSuggestion(project: any, style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial'): Promise<AIDesignSuggestion | null> {
+  const selectedStyle = style || 'modern';
+
+  const palettes: Record<string, string[]> = {
+    modern: ['#2c3e50', '#ecf0f1'],
+    minimalist: ['#f5f5f5', '#ffffff'],
+    luxury: ['#8d6e63', '#f0e1d1'],
+    scandinavian: ['#fafafa', '#e8e8e8'],
+    industrial: ['#2c3e50', '#95a5a6']
+  };
+
+  const materials: Record<string, string[]> = {
+    modern: ['metal', 'glass'],
+    minimalist: ['wood', 'fabric'],
+    luxury: ['marble', 'velvet'],
+    scandinavian: ['light wood', 'linen'],
+    industrial: ['metal', 'concrete']
+  };
+
+  return {
+    id: crypto.randomUUID(),
+    style: selectedStyle,
+    description: ` ${selectedStyle} design suggestion for your room. ${_getStyleDescription(selectedStyle)} ` +
+      `Note: These are style-based suggestions. For verified design decisions, ` +
+      `use manual measurements and the furniture library.`,
+    furnitureAdjustments: [],
+    colorPalette: palettes[selectedStyle],
+    materialRecommendations: materials[selectedStyle],
+    estimatedImpact: 'medium'
+  };
+}
+
+function _getStyleDescription(style: string): string {
+  const descriptions: Record<string, string> = {
+    modern: 'Clean lines, neutral palette, minimal ornamentation',
+    minimalist: 'Less is more, uncluttered spaces, functional furniture',
+    luxury: 'Premium materials, warm elegant tones, high-end finishes',
+    scandinavian: 'Warm wood, soft white, cozy, nature-inspired',
+    industrial: 'Raw materials, concrete, darker tones, open layout'
+  };
+  return descriptions[style] || '';
 }
 
 // Register default providers

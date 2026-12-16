@@ -105,7 +105,7 @@ export default function ScanPage() {
   };
 
   const startManualFromScan = async () => {
-    await ensureProject;
+    await ensureProject();
     updateActive(proj => ({ ...proj, room: { ...proj.room, width: manualW, length: manualL, height: manualH }, reconstruction: { ...proj.reconstruction, status: 'manual', message: 'Manual room setup selected. Dimensions applied.' } }));
     try { navigator.vibrate?.(12); } catch {}
     setView('editor');
