@@ -1,14 +1,28 @@
 ﻿import { Plus, FolderOpen, ScanLine, ImagePlus, PenTool, Clock, ArrowRight, Sparkles, Armchair } from 'lucide-react';
 import { useApp } from '../store/useApp';
+import { AIProviderFactory } from '../ai/aiProvider';
 import { formatMeters } from '../utils';
 import { askConfirm } from '../App';
 
 export default function Dashboard() {
-  const { projects, newProject, openProject, setView, duplicateProject, removeProject, setNotice } = useApp();
+  const { projects, newProject, openProject, setView, duplicateProject, removeProject, setNotice, getActive } = useApp();
   const recent = projects.slice(0, 6);
+  const active = getActive();
 
   const handleNew = async () => { await newProject('My Room'); setNotice('New room created.'); };
   const handleManual = async () => { await newProject('Manual Room'); setNotice('Room ready. Set dimensions in the editor.'); };
+  const suggestDesign = async () => {
+    if (!active) {
+      setNotice('No project open. Create or open a room first.');
+      return;
+    }
+    const result = await AIProviderFactory.generateDesignSuggestion('browser-vision', active, active.style);
+    if (result) {
+      setNotice(` ${result.style} design suggestion generated. ${result.furnitureAdjustments.length} furniture adjustments recommended.`);
+    } else {
+      setNotice('AI design suggestion unavailable. Please ensure AI provider is enabled.');
+    }
+  };
 
   return (
     <div className="h-full surface-scroll safe-bottom-pad">
@@ -30,6 +44,11 @@ export default function Dashboard() {
               <button onClick={() => setView('rooms')} className="btn justify-center sm:justify-start px-5 py-3.5">
                 <FolderOpen size={18} /> My Projects
               </button>
+              {active && !active.reconstruction.status.includes('analyzing') ? (
+                <button onClick={() => suggestDesign()} className="btn justify-center sm:justify-start px-5 py-3.5" style={{background: 'var(--accent)', color: '#fff'}}>
+                  <Sparkles size={16} /> AI Design
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

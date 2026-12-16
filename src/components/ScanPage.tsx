@@ -3,6 +3,7 @@ import { Upload, Image as ImageIcon, Video, Camera, Trash2, CheckCircle2, Box, L
 import { useApp } from '../store/useApp';
 import { formatBytes, isImageFile, isVideoFile, readFileAsDataUrl } from '../utils';
 import type { MediaAsset } from '../types';
+import { AIProviderFactory } from '../ai/aiProvider';
 
 export default function ScanPage() {
   const { getActive, addMedia, removeMedia, setReconstruction, importReconstructedModel, ensureActiveProject, setView, updateActive, setNotice } = useApp();
@@ -45,19 +46,45 @@ export default function ScanPage() {
     const p = getActive();
     if (!p?.media.length) { setUploadMsg('Add at least one photo or video before analysis.'); return; }
     setReconstruction({ status: 'analyzing', progress: 10, message: 'Validating uploaded media…' });
+    
+    // Try AI provider for media analysis
+    const images: File[] = [];
+    p?.media.filter(m => m.type === 'image').forEach(m => {
+      try {
+        const byteString = atob(m.dataUrl.split(',')[1]);
+        const mime = m.mime || 'image/png';
+        const ab = new ArrayBuffer(byteString.length);
+        const ia = new Uint8Array(ab);
+        for (let i = 0; i < byteString.length; i++) {
+          ia[i] = byteString.charCodeAt(i);
+        }
+        const blob = new Blob([ab], { type: mime });
+        const file = new File([blob], m.name, { type: mime });
+        images.push(file);
+      } catch {}
+    });
+    
+    const result = await AIProviderFactory.processReconstruction('browser-vision', images);
+    
     await delay(500);
     const proj = getActive();
     const imgCount = proj?.media.filter(m=>m.type==='image').length ?? 0;
     const vidCount = proj?.media.filter(m=>m.type==='video').length ?? 0;
-    setReconstruction({ status: 'analyzing', progress: 40, message: `Found ${imgCount} photo(s) and ${vidCount} video(s). Checking quality…` });
-    await delay(600);
-    setReconstruction({ status: 'analyzing', progress: 75, message: 'Estimating capture coverage (local heuristic)…' });
-    await delay(600);
-    setReconstruction({
-      status: 'manual', progress: 100,
-      message: 'Media analyzed. Automatic photogrammetry is not connected in this local version. Import a reconstructed GLB model below, or continue with manual room setup (fully functional).',
-    });
-    setNotice('Media analysis complete.');
+    
+    if (result?.status === 'success') {
+      setReconstruction({
+        status: 'ready', progress: 100,
+        message: `AI analysis complete: ${result.geometry.width.toFixed(1)}m x ${result.geometry.length.toFixed(1)}m x ${result.geometry.height.toFixed(1)}m. ` +
+          `${result.furniture.length} furniture items detected. Use manual setup to apply dimensions or import a GLB model.`,
+      });
+      setNotice('AI analysis complete.');
+    } else {
+      setReconstruction({
+        status: 'manual', progress: 100,
+        message: `Media analyzed. ${imgCount} photo(s) and ${vidCount} video(s) received. Automatic photogrammetry could not reconstruct the room. Continue with manual room setup (fully functional) or import a GLB model below.`,
+      });
+      setNotice('Media analysis complete - using manual setup.');
+    }
   };
 
   const startManualFromScan = async () => {
