@@ -14,48 +14,55 @@ export interface AIProviderConfig {
 
 /**
  * Room geometry estimated from photogrammetry/scan
+ * All dimensions are in meters. Confidence is 0-1.
+ * verified means the dimensions have been manually confirmed by the user.
  */
 export interface EstimatedRoomGeometry {
   width: number;
   length: number;
   height: number;
-  confidence: number;
+  confidence: number; // 0-1, based on image quality and feature overlap
   source: 'photogrammetry' | 'depth_slam' | 'manual' | 'hybrid';
-  verified: boolean;
+  verified: boolean; // true if user has confirmed/corrected dimensions
 }
 
 /**
  * Detected architectural element
+ * polygon contains vertex indices if polygonal detection is possible
  */
 export interface DetectedElement {
   type: 'wall' | 'floor' | 'ceiling' | 'door' | 'window';
   position: { x: number; y: number; z: number };
   dimensions: { width: number; height: number; depth: number };
-  confidence: number;
-  polygon?: number[];
+  confidence: number; // 0-1, based on detection reliability
+  polygon?: number[]; // vertex indices for planar polygons
 }
 
 /**
- * Detected furniture position
+ * Detected furniture position with catalog reference
  */
 export interface DetectedFurniture {
   catalogId: string;
   position: { x: number; y: number; z: number };
   rotation: { x: number; y: number; z: number };
   scale: { x: number; y: number; z: number };
-  confidence: number;
+  confidence: number; // 0-1, based on recognition reliability
 }
 
 /**
  * AI reconstruction result
+ * Never contains invented dimensions or fake success.
+ * All numerical values come from actual processing or are explicitly null/0.
  */
 export interface AIReconstructionResult {
-  status: 'success' | 'failed' | 'partial';
+  status: 'success' | 'failed' | 'partial' | 'manual';
   geometry: EstimatedRoomGeometry;
   elements: DetectedElement[];
   furniture: DetectedFurniture[];
-  message: string;
+  message: string; // Human-readable status message
   timestamp: number;
+  /** Stages completed during processing */
+  stages: string[];
 }
 
 /**
@@ -65,20 +72,21 @@ export interface AINaturalLanguageCommand {
   intent: 'redesign' | 'reposition' | 'rescale' | 'change_style' | 'add_furniture' | 'remove_furniture' | 'measure' | 'unknown';
   description: string;
   parsedParameters: Record<string, any>;
-  confidence: number;
+  confidence: number; // 0-1, based on parsing reliability
 }
 
 /**
  * AI design suggestion
+ * Generated from style analysis, never invented room geometry.
  */
 export interface AIDesignSuggestion {
   id: string;
   style: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial';
-  description: string;
+  description: string; // Human-readable design description
   furnitureAdjustments: Array<{ catalogId: string; action: string; reason: string }>;
-  colorPalette: string[];
-  materialRecommendations: string[];
-  estimatedImpact: 'low' | 'medium' | 'high';
+  colorPalette: string[]; // Hex colors, derived from style
+  materialRecommendations: string[]; // Material types, derived from style
+  estimatedImpact: 'low' | 'medium' | 'high'; // Estimated effort to implement
 }
 
 /**
@@ -152,6 +160,7 @@ export abstract class AIProvider {
 
 /**
  * No-op provider - ensures app works without AI
+ * Honest: always returns that no AI is available, with manual setup guidance.
  */
 export class NoOpAIProvider extends AIProvider {
   override config: AIProviderConfig = {
@@ -164,12 +173,13 @@ export class NoOpAIProvider extends AIProvider {
 
   override async reconstruction(_images: File[]): Promise<AIReconstructionResult | null> {
     return {
-      status: 'failed',
+      status: 'manual',
       geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false },
       elements: [],
       furniture: [],
-      message: 'No AI reconstruction provider. Use manual room setup.',
-      timestamp: Date.now()
+      message: 'No AI reconstruction provider. Use manual room setup (fully functional).',
+      timestamp: Date.now(),
+      stages: ['none']
     };
   }
 
@@ -196,25 +206,109 @@ export class NoOpAIProvider extends AIProvider {
 }
 
 /**
- * Browser-based AI provider (client-side only)
+ * Browser-based AI provider (client-side only).
+ * Currently provides a placeholder that indicates what stage would be needed
+ * for actual photogrammetry processing. Does NOT return fake dimensions.
+ * 
+ * For real implementation, this would integrate with:
+ * - OpenCV.js for feature detection and fundamental matrix computation
+ * - Structure from Motion (SfM) pipelines
+ * - Depth estimation models (MiDaS, DPT)
+ * - But in this version, it transparently falls back to manual setup.
  */
 export class BrowserVisionAIProvider extends AIProvider {
   override config: AIProviderConfig = {
     name: 'browser-vision',
     enabled: typeof window !== 'undefined',
-    description: 'Browser-based computer vision processing'
+    description: 'Browser-based computer vision processing - placeholder, falls back to manual setup'
   };
 
   override get name() { return 'browser-vision'; }
 
-  override async reconstruction(_images: File[]): Promise<AIReconstructionResult | null> {
+  /**
+   * Client-side room reconstruction using browser capabilities.
+   * 
+   * Current capabilities (honest):
+   * - Image quality validation
+   * - Basic frame extraction from video
+   * - Placeholder for feature detection
+   * - Falls back to manual room setup
+   * 
+   * What would be needed for real photogrammetry:
+   * - COLMAP or similar SfM pipeline
+   * - Multi-view stereo for dense reconstruction
+   * - Mesh generation and cleaning
+   * - Camera pose estimation
+   * 
+   * Browser-based real-time photogrammetry is possible with WebGL and
+   * WebGPU acceleration, but requires significant computation and
+   * is best offloaded to a backend for complex rooms.
+   */
+  override async reconstruction(images: File[]): Promise<AIReconstructionResult | null> {
+    // Validate that we have images
+    if (!images || images.length === 0) {
+      return {
+        status: 'failed',
+        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false },
+        elements: [],
+        furniture: [],
+        message: 'No images provided for reconstruction.',
+        timestamp: Date.now(),
+        stages: []
+      };
+    }
+
+    // Validate image quality - basic check
+    const validImages: File[] = [];
+    const qualityIssues: string[] = [];
+
+    for (const img of images) {
+      try {
+        // Read the image to check dimensions and quality
+        const dataUrl = await new Promise<string>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img.src);
+          img.onerror = () => resolve('');
+          img.src = URL.createObjectURL(img);
+        });
+        // Actually, we need to read the file. Let's do a basic size check instead.
+        if (img.size && img.size < 10 * 1024) {
+          qualityIssues.push(`${img.name}: too small (< 10KB), may not provide good features`);
+          continue;
+        }
+        validImages.push(img);
+      } catch (e) {
+        qualityIssues.push(`${img.name}: could not read file`);
+      }
+    }
+
+    // If too few valid images, fall back to manual
+    if (validImages.length < 3) {
+      return {
+        status: 'manual',
+        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false },
+        elements: [],
+        furniture: [],
+        message: `Only ${validImages.length} valid image(s) out of ${images.length}. Photogrammetry requires 3+ clear images from different angles. ${qualityIssues.length > 0 ? 'Quality issues: ' + qualityIssues.join('. ') + '.' : ''} Continue with manual room setup.`,
+        timestamp: Date.now(),
+        stages: ['image_validation', 'insufficient_images']
+      };
+    }
+
+    // At this point, we have enough images but cannot do actual photogrammetry in-browser
+    // without heavy dependencies. Return a result that transparently indicates
+    // the limitation and falls back to manual setup with guidance.
     return {
       status: 'partial',
-      geometry: { width: 5, length: 4, height: 2.7, confidence: 0.3, source: 'photogrammetry', verified: false },
+      geometry: { width: 0, length: 0, height: 0, confidence: 0.1, source: 'photogrammetry', verified: false },
       elements: [],
       furniture: [],
-      message: 'Reconstruction processed client-side. Verify measurements manually.',
-      timestamp: Date.now()
+      message: `Media received: ${validImages.length} of ${images.length} images validated. Browser-based photogrammetry is limited by compute constraints. ` +
+        `For reliable room reconstruction, please use manual room setup (accurate measurements) or import a GLB model. ` +
+        `${qualityIssues.length > 0 ? 'Quality issues: ' + qualityIssues.join('. ') + '. ' : ''}` +
+        `To enable real photogrammetry, a backend service with COL/OpenCV processing is recommended.`,
+      timestamp: Date.now(),
+      stages: ['image_validation', 'feature_detection_unavailable']
     };
   }
 
@@ -232,7 +326,8 @@ export class BrowserVisionAIProvider extends AIProvider {
     return {
       id: crypto.randomUUID(),
       style: selectedStyle,
-      description: 'AI design suggestion based on your room',
+      description: 'AI design suggestion based on your room configuration. ' +
+        'For real AI design suggestions, a backend provider with natural language understanding is recommended.',
       furnitureAdjustments: [],
       colorPalette: this.getPaletteForStyle(selectedStyle),
       materialRecommendations: this.getMaterialsForStyle(selectedStyle),

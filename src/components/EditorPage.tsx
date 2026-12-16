@@ -26,16 +26,133 @@ export default function EditorPage() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Group>(null);
-  const dragging = useRef<{ id: string; offset: THREE.Vector3; plane: THREE.Plane; before: any } | null>(null);
+  const cameraRef = useRef<THREE.Camera | null>(null);
   const raycaster = useRef(new THREE.Raycaster());
   const pointer = useRef(new THREE.Vector2());
-  const cameraRef = useRef<THREE.Camera | null>(null);
+  const dragging = useRef<{ id: string; offset: THREE.Vector3; plane: THREE.Plane; before: any } | null>(null);
 
   useEffect(() => {
     if (!project) return;
     const t = setTimeout(() => { saveActive().catch(()=>{}); }, 1200);
     return () => clearTimeout(t);
   }, [project?.updatedAt]); // eslint-disable-line
+
+  const onExportPng = useCallback(() => {
+    const canvas = canvasWrapRef.current?.querySelector('canvas');
+    if (!canvas) return;
+    canvas.toBlob((blob) => { if (blob) downloadBlob(blob, `${slugify(project?.name || 'roomix')}.png`); }, 'image/png');
+  }, [project?.name]);
+
+  const onExportGlb = useCallback(() => {
+    if (!sceneRef.current) return;
+    new GLTFExporter().parse(sceneRef.current,
+      (result) => downloadBlob(new Blob([result as ArrayBuffer], { type: 'model/gltf-binary' }), `${slugify(project?.name || 'roomix')}.glb`),
+      () => setNotice('GLB export failed.'),
+      { binary: true });
+  }, [project?.name, setNotice]);
+
+  const onExportJson = useCallback(() => { if (project) downloadText(JSON.stringify(project, null, 2), `${slugify(project.name)}.json`); }, [project]);
+  const onExportReport = useCallback(() => {
+    if (!project) return;
+    const r = project.room;
+    const lines = [
+      'ROOMIX 3D — Room Measurements Report',
+      `Project: ${project.name}`, `Date: ${new Date().toLocaleString()}`, '',
+      'ROOM DIMENSIONS',
+      `  Width: ${r.width.toFixed(2)} m (${(r.width*100).toFixed(0)} cm)`,
+      `  Length: ${r.length.toFixed(2)} m (${(r.length*100).toFixed(0)} cm)`,
+      `  Height: ${r.height.toFixed(2)} m (${(r.height*100).toFixed(0)} cm)`,
+      `  Floor area: ${(r.width*r.length).toFixed(2)} m²`,
+      `  Volume: ${(r.width*r.length*r.height).toFixed(2)} m³`, '',
+      `FURNITURE (${project.items.length} items)`,
+      ...project.items.map((it, i) => `  ${i+1}. ${it.name} — pos(${it.position.x.toFixed(2)}, ${it.position.y.toFixed(2)}, ${it.position.z.toFixed(2)}) rotY(${(it.rotation.y*180/Math.PI).toFixed(0)}°) scale(${it.scale.x.toFixed(2)})`), '',
+      `MEDIA: ${project.media.length} file(s). Reconstruction: ${project.reconstruction.status}`,
+    ];
+    downloadText(lines.join('\n'), `${slugify(project.name)}-report.txt`, 'text/plain');
+  }, [project]);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!dragging.current || !cameraRef.current || !canvasWrapRef.current) return;
+      const rect = canvasWrapRef.current.getBoundingClientRect();
+      pointer.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.current.setFromCamera(pointer.current, cameraRef.current);
+      const hit = new THREE.Vector3();
+      if (raycaster.current.ray.intersectPlane(dragging.current.plane, hit)) {
+        moveItem(dragging.current.id, { x: snap(hit.x - dragging.current.offset.x, 0.05), y: 0, z: snap(hit.z - dragging.current.offset.z, 0.05) });
+      }
+    };
+    const onUp = () => {
+      if (dragging.current?.before) commitMove(dragging.current.before);
+      dragging.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp); };
+  }, [moveItem, commitMove]);
+
+  const buzz = (ms=8) => { try { navigator.vibrate?.(ms); } catch {} };
+
+  // Update room from reconstructed geometry when available
+  useEffect(() => {
+    if (!project) return;
+    const recon = project.reconstruction;
+    let updated = false;
+    
+    // Apply reconstructed geometry if available and not verified
+    if (recon.geometry && !recon.geometry.verified) {
+      const g = recon.geometry;
+      const roomPatch = {
+        width: g.width > 0 ? g.width : undefined,
+        length: g.length > 0 ? g.length : undefined, 
+        height: g.height > 0 ? g.height : undefined,
+      };
+      // Only apply if we have reasonable values
+      if (g.width > 0 && g.length > 0 && g.height > 0) {
+        get().setRoom(roomPatch);
+        updated = true;
+      }
+    }
+    
+    // Apply detected elements as room features
+    if (recon.elements && recon.elements.length > 0) {
+      // Elements are informational; user can manually correct
+      setNotice(`${recon.elements.length} architectural element(s) detected from reconstruction. Use manual correction to refine.`);
+    }
+    
+    // Apply detected furniture if reliable
+    if (recon.furniture && recon.furniture.length > 0 && recon.geometry?.confidence > 0.5) {
+      // Furniture detected with reasonable confidence - add to scene
+      const existingIds = new Set(project.items.map(i => i.id));
+      for (const fu of recon.furniture) {
+        if (!existingIds.has(fu.catalogId)) {
+          const cat = CATALOG.find(c => c.id === fu.catalogId);
+          if (cat) {
+            const item: FurnitureItem = {
+              id: newItemId(),
+              catalogId: cat.id,
+              name: cat.name,
+              category: cat.category,
+              position: { x: fu.position.x, y: 0, z: fu.position.z },
+              rotation: { x: 0, y: fu.rotation.y || 0, z: 0 },
+              scale: { x: 1, y: 1, z: 1 },
+              color: cat.defaultColor,
+              material: cat.material,
+            };
+            const clamped = clampItemToRoom(item, project.room);
+            get().updateActive(proj => ({ ...proj, items: [...proj.items, clamped] }));
+          }
+        }
+      }
+    }
+    
+    // If geometry is verified, clear the notice about reconstruction
+    if (recon.geometry && recon.geometry.verified && updated) {
+      setNotice('Room dimensions from reconstruction applied. You can now make manual corrections.');
+    }
+  }, [project?.id, project?.reconstruction]);
 
   const onExportPng = useCallback(() => {
     const canvas = canvasWrapRef.current?.querySelector('canvas');
@@ -147,7 +264,10 @@ export default function EditorPage() {
               {project.items.map(item => (
                 <FurnitureMesh key={item.id} item={item} selected={item.id === selectedItemId} onSelect={selectItem} onDragStart={startDrag} />
               ))}
+              {project.reconstruction.geometry && !project.reconstruction.geometry.verified && <ReconstructedRoom geometry={project.reconstruction.geometry} />}
               {project.reconstruction.importedModelDataUrl && <ImportedModel url={project.reconstruction.importedModelDataUrl} />}
+              {project.reconstruction.elements && project.reconstruction.elements.length > 0 && <DetectedElements elements={project.reconstruction.elements} />}
+              {project.reconstruction.furniture && project.reconstruction.furniture.length > 0 && <DetectedFurniture items={project.reconstruction.furniture} />}
             </group>
             <ContactShadows position={[0, 0.01, 0]} opacity={0.22} scale={16} blur={2} far={4} />
           </Suspense>
@@ -170,7 +290,7 @@ export default function EditorPage() {
           <div className="floating-pill">
             <button className="btn btn-sm" disabled={!history.past.length} onClick={undo} title="Undo"><Undo2 size={16} /></button>
             <button className="btn btn-sm" disabled={!history.future.length} onClick={redo} title="Redo"><Redo2 size={16} /></button>
-            <button className="btn btn-sm" onClick={() => setShowMeasure(v=>!v)} title="Measure"><Ruler size={16} /></button>
+            <button className="btn btn-sm" onClick={() => { setShowMeasure(v=>!v)} title="Measure"><Ruler size={16} /></button>
             <button className="btn btn-sm" onClick={handleSave} title="Save"><Save size={16} /></button>
           </div>
         </div>
@@ -179,6 +299,7 @@ export default function EditorPage() {
           <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#6b6258]">{room.width.toFixed(1)} × {room.length.toFixed(1)} × {room.height.toFixed(1)} m</div>
           <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#6b6258]">{project.items.length} items</div>
           {project.reconstruction.importedModelName && <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#496657]">Imported: {project.reconstruction.importedModelName}</div>}
+          {project.reconstruction.geometry && !project.reconstruction.geometry.verified && <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#b45449]">Estimated: {project.reconstruction.geometry.width.toFixed(1)}×{project.reconstruction.geometry.length.toFixed(1)}×{project.reconstruction.geometry.height.toFixed(1)} m</div>}
         </div>
 
         {showMeasure && (
@@ -203,7 +324,7 @@ export default function EditorPage() {
             const Icon = t.icon;
             return <button key={t.id} className={`tool-btn ${sheet===t.id?'active':''}`} onClick={() => { setSheet(t.id); buzz(); }}><Icon size={19} /><span>{t.label}</span></button>;
           })}
-          <button className={`tool-btn ${sheet==='export'?'active':''}`} onClick={() => setSheet('export')}><ImageDown size={19} /><span>Export</span></button>
+          <button className={`tool-btn ${sheet==='export'?'active':''}`} onClick={() => setSheet('export')}<ImageDown size={19} /><span>Export</span></button>
           <button className="tool-btn primary" onClick={() => setView('furniture')}><Plus size={19} /><span>Add More</span></button>
         </div>
       </div>
@@ -232,6 +353,51 @@ export default function EditorPage() {
 }
 
 function ImportedModel({ url }: { url: string }) { const gltf = useGLTF(url); return <primitive object={gltf.scene} position={[0,0,0]} />; }
+
+function DetectedElements({ elements }: { elements: any[] }) {
+  return (
+    <div className="absolute top-8 left-3 right-3 z-10 max-w-md p-4 bg-[#fbf9f6]/90 border border-[#e6d9c5] rounded-xl text-[11px] leading-relaxed">
+      <div className="font-semibold text-[var(--accent)] mb-2">Detected Architectural Elements</div>
+      {elements.map((el, i) => (
+        <div key={i} className="mb-2">
+          <div className="font-medium">{el.type}</div>
+          <div>Pos: ({el.position.x.toFixed(1)}, {el.position.z.toFixed(1)}) m</div>
+          <div>Dim: {el.dimensions.width.toFixed(1)}×{el.dimensions.height.toFixed(1)}×{el.dimensions.depth.toFixed(1)} m</div>
+          <div className="text-[var(--muted)] small">Confidence: {(el.confidence*100).toFixed(0)}%</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DetectedFurniture({ items }: { items: any[] }) {
+  return (
+    <div className="absolute top-8 left-3 right-3 z-10 max-w-md p-4 bg-[#fbf9f6]/90 border border-[#a38c2e] rounded-xl text-[11px] leading-relaxed">
+      <div className="font-semibold text-[var(--accent)] mb-2">Detected Furniture</div>
+      {items.map((fu, i) => (
+        <div key={i} className="mb-2">
+          <div className="text-[var(--muted)]">pos: ({fu.position.x.toFixed(1)}, {fu.position.z.toFixed(1)}) m</div>
+          <div className="text-[var(--muted)]">rotY: {(fu.rotation.y*180/Math.PI).toFixed(0)}°</div>
+          <div className="text-[var(--muted)]">conf: {(fu.confidence*100).toFixed(0)}%</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReconstructedRoom({ geometry }: { geometry: EstimatedRoomGeometry }) {
+  const { width, length, height } = geometry;
+  const confidenceColor = geometry.confidence > 0.8 ? 'var(--accent)' : geometry.confidence > 0.5 ? 'var(--muted)' : 'var(--danger)';
+  return (
+    <group position={[0, 0, 0]} rotation={[-Math.PI/2, 0, 0]}>
+      <boxGeometry width={width} height={height} depth={length} />
+      <meshStandardMaterial color="#ffe8e1" opacity={0.3} transparent={true} depthWrite={false} />
+      {/* Floor outline */}
+      <boxGeometry width={width} depth={length} thickness={0.1} />
+      <meshStandardMaterial color="#8b7a6a" opacity={0.5} />
+    </group>
+  );
+}
 
 function SelectionCard({ item, onClose }: { item: any; onClose: ()=>void }) {
   const { updateItem, removeItem, duplicateItem } = useApp();

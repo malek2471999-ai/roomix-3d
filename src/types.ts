@@ -19,6 +19,9 @@ export interface RoomConfig {
   ceilingColor: string;
 }
 
+/** Confidence levels for reconstruction quality */
+export type ReconstructionConfidence = 'very-low' | 'low' | 'medium' | 'high' | 'verified';
+
 export type FurnitureCategory = 'seating' | 'beds' | 'tables' | 'storage' | 'lighting' | 'doors_windows' | 'decor' | 'kitchen' | 'bathroom';
 
 export interface FurnitureItem {
@@ -33,6 +36,23 @@ export interface FurnitureItem {
   material: 'fabric' | 'wood' | 'metal' | 'glass' | 'plastic' | 'stone';
 }
 
+export interface DetectedElement {
+  type: 'wall' | 'floor' | 'ceiling' | 'door' | 'window';
+  position: { x: number; y: number; z: number };
+  dimensions: { width: number; height: number; depth: number };
+  confidence: ReconstructionConfidence;
+  polygon?: number[];
+}
+
+export interface DetectedFurniture {
+  catalogId: string;
+  position: { x: number; y: number; z: number };
+  rotation: { x: number; y: number; z: number };
+  scale: { x: number; y: number; z: number };
+  confidence: ReconstructionConfidence;
+}
+
+/** Media asset stored locally in a project */
 export interface MediaAsset {
   id: string;
   name: string;
@@ -43,15 +63,69 @@ export interface MediaAsset {
   addedAt: number;
 }
 
-export type ReconstructionStatus = 'idle' | 'uploading' | 'analyzing' | 'processing' | 'ready' | 'failed' | 'manual';
+/** Stages of the reconstruction pipeline */
+export type ReconstructionStage = 
+  | 'image_validation'
+  | 'frame_extraction' 
+  | 'feature_detection'
+  | 'pose_estimation'
+  | 'triangulation'
+  | 'mesh_generation'
+  | 'manual_correction';
 
-export interface ReconstructionState {
-  status: ReconstructionStatus;
-  progress: number; // 0-100
-  message: string;
-  importedModelName?: string;
-  importedModelDataUrl?: string; // glb data url if imported
+export interface EstimatedRoomGeometry {
+  width: number;      // meters (x), 0 if unknown
+  length: number;     // meters (z), 0 if unknown
+  height: number;     // meters (y), 0 if unknown
+  confidence: number; // 0-1, based on image quality and feature overlap
+  source: 'photogrammetry' | 'depth_slam' | 'manual' | 'hybrid';
+  verified: boolean;  // true if user has confirmed/corrected dimensions
+  confidenceLevel: ReconstructionConfidence;
+  warnings: string[]; // Missing data, low confidence, etc.
 }
+
+/** Complete AI reconstruction result - never contains invented dimensions */
+export interface AIReconstructionResult {
+  status: 'success' | 'failed' | 'partial' | 'manual';
+  geometry: EstimatedRoomGeometry;
+  elements: DetectedElement[];
+  furniture: DetectedFurniture[];
+  message: string; // Human-readable status message
+  timestamp: number;
+  stages: ReconstructionStage[];
+}
+
+/** Natural language command interpretation */
+export type AINaturalLanguageIntent = 
+  | 'redesign' 
+  | 'reposition' 
+  | 'rescale' 
+  | 'change_style' 
+  | 'add_furniture' 
+  | 'remove_furniture' 
+  | 'measure' 
+  | 'unknown';
+
+export interface AINaturalLanguageCommand {
+  intent: AINaturalLanguageIntent;
+  description: string;
+  parsedParameters: Record<string, any>;
+  confidence: number; // 0-1, based on parsing reliability
+}
+
+/** AI design suggestion - style-based, not geometry-inventing */
+export interface AIDesignSuggestion {
+  id: string;
+  style: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial';
+  description: string; // Human-readable design description
+  furnitureAdjustments: Array<{ catalogId: string; action: string; reason: string }>;
+  colorPalette: string[]; // Hex colors, derived from style
+  materialRecommendations: string[]; // Material types, derived from style
+  estimatedImpact: 'low' | 'medium' | 'high'; // Estimated effort to implement
+}
+
+/** Project interface */
+export type ReconstructionStatus = 'idle' | 'uploading' | 'analyzing' | 'processing' | 'ready' | 'failed' | 'manual';
 
 export interface Project {
   id: string;
@@ -66,6 +140,20 @@ export interface Project {
   notes: string;
 }
 
+/** Reconstruction state stored in project (subset of AIReconstructionResult) */
+export interface ReconstructionState {
+  status: ReconstructionStatus;
+  progress: number; // 0-100
+  message: string;
+  geometry?: EstimatedRoomGeometry; // Optional: from AI processing
+  elements?: DetectedElement[]; // Optional: detected architectural elements
+  furniture?: DetectedFurniture[]; // Optional: detected furniture
+  importedModelName?: string;
+  importedModelDataUrl?: string; // glb data url if imported
+  stages: ReconstructionStage[];
+}
+
+/** Catalog item from the furniture library */
 export interface CatalogItem {
   id: string;
   name: string;

@@ -1,5 +1,5 @@
 ﻿import { create } from 'zustand';
-import type { Project, FurnitureItem, ViewMode, ReconstructionState, MediaAsset, DesignStyle, RoomConfig } from '../types';
+import type { Project, FurnitureItem, ViewMode, ReconstructionStage, MediaAsset, DesignStyle, RoomConfig, DetectedElement, DetectedFurniture, EstimatedRoomGeometry, AINaturalLanguageCommand, AIDesignSuggestion } from '../types';
 import { createProject, cloneProject, clampItemToRoom, getCatalogItem, newItemId } from '../utils';
 import { saveProject, loadProject, deleteProject, listProjects } from '../storage/db';
 import { STYLE_PRESETS, FLOOR_OPTIONS } from '../data/catalog';
@@ -37,7 +37,7 @@ interface AppState {
   saveActive: () => Promise<void>;
   renameProject: (id: string, name: string) => Promise<void>;
   duplicateProject: (id: string) => Promise<void>;
-  removeProject: (id: string) => Promise<void>;
+  removeProject: (id: string) => void;
   updateActive: (mut: (p: Project) => Project, recordHistory?: boolean) => void;
   // editor
   selectItem: (id: string | null) => void;
@@ -54,6 +54,10 @@ interface AppState {
   removeMedia: (id: string) => void;
   setReconstruction: (patch: Partial<ReconstructionState>) => void;
   importReconstructedModel: (name: string, dataUrl: string) => void;
+  // AI
+  processAIReconstruction: (images: File[], video?: File) => Promise<AIReconstructionResult | null>;
+  processAINaturalLanguage: (command: string, context: any) => Promise<AINaturalLanguageCommand | null>;
+  generateAINDesignSuggestion: (style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial' | 'original') => Promise<AIDesignSuggestion | null>;
   // misc
   toggleFavorite: (catalogId: string) => void;
   setOnboarded: () => void;
@@ -290,6 +294,101 @@ export const useApp = create<AppState>((set, get) => ({
     }));
   },
 
+  processAIReconstruction: async (images: File[], video?: File) => {
+    const result = await AIProviderFactory.processReconstruction('browser-vision', images, video);
+    if (result) {
+      set((s) => ({
+        projects: s.projects.map(p => 
+          p.id === s.activeProjectId ? { ...p, reconstruction: { ...p.reconstruction, ...this.projectReconstructionFromResult(result) } } : p
+        ),
+      }));
+    }
+    return result;
+  },
+
+  projectReconstructionFromResult: (result: AIReconstructionResult): Partial<ReconstructionState> => {
+    const geometry = result.geometry;
+    return {
+      status: result.status,
+      progress: 100,
+      message: result.message,
+      geometry: geometry.width > 0 && geometry.length > 0 
+        ? { width: geometry.width, length: geometry.length, height: geometry.height, confidence: geometry.confidence, source: geometry.source, verified: geometry.verified, confidenceLevel: geometry.confidence > 0.8 ? 'high' : geometry.confidence > 0.5 ? 'medium' : 'low' }
+        : undefined,
+      elements: result.elements.length > 0 ? result.elements.map(el => ({
+        type: el.type, position: el.position, dimensions: el.dimensions, confidence: el.confidence, polygon: el.polygon
+      })) : undefined,
+      furniture: result.furniture.length > 0 ? result.furniture.map(fu => ({
+        catalogId: fu.catalogId, position: fu.position, rotation: fu.rotation, scale: fu.scale, confidence: fu.confidence
+      })) : undefined,
+      stages: result.stages
+    };
+  },
+
+  processAINaturalLanguage: async (command: string, context: any) => {
+    const result = await AIProviderFactory.processNaturalLanguage('browser-vision', command, context);
+    if (result) {
+      set({ notice: `Command parsed: ${result.intent} (confidence: ${(result.confidence*100).toFixed(0)}%)` });
+    }
+    return result;
+  },
+
+  generateAINDesignSuggestion: async (style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial' | 'original') => {
+    const result = await AIProviderFactory.generateDesignSuggestion('browser-vision', get().getActive(), style);
+    if (result) {
+      // Apply the design suggestion furniture adjustments
+      const p = get().getActive();
+      if (p && result.furnitureAdjustments.length > 0) {
+        const items = [...p.items];
+        for (const adj of result.furnitureAdjustments) {
+          const existing = items.find(i => i.catalogId === adj.catalogId);
+          if (existing) {
+            // Apply adjustment to existing item
+            get().updateItem(existing.id, {
+              position: { ...existing.position, ...this.parsePositionOffset(adj.reason) },
+              rotation: { ...existing.rotation, y: existing.rotation.y + (adj.reason.includes('rotate') ? Math.PI/8 : 0) }
+            });
+          } else {
+            // Add new item based on adjustment
+            const cat = getCatalogItem(adj.catalogId);
+            if (cat) {
+              const item: FurnitureItem = {
+                id: newItemId(),
+                catalogId: adj.catalogId,
+                name: cat.name,
+                category: cat.category,
+                position: { x: 0, y: 0, z: 0 },
+                rotation: { x: 0, y: 0, z: 0 },
+                scale: { x: 1, y: 1, z: 1 },
+                color: cat.defaultColor,
+                material: cat.material,
+              };
+              const clamped = clampItemToRoom(item, p.room);
+              items.push(clamped);
+              get().updateActive(proj => ({ ...proj, items }));
+            }
+          }
+        }
+      }
+      set({ notice: `Design suggestion: ${result.style} style. ${result.furnitureAdjustments.length} furniture adjustments. ` + 
+        `Colors: ${result.colorPalette.join(', ')}. Materials: ${result.materialRecommendations.join(', ')}.` });
+    } else {
+      set({ notice: 'AI design suggestion unavailable. Provider not enabled.' });
+    }
+    return result;
+  },
+
+  parsePositionOffset: (reason: string): {x: number; y: number; z: number} => {
+    const offset: {x: number; y: number; z: number} = { x: 0, y: 0, z: 0 };
+    const lower = reason.toLowerCase();
+    if (lower.includes('left')) offset.x = -0.5;
+    if (lower.includes('right')) offset.x = 0.5;
+    if (lower.includes('forward')) offset.z = -0.5;
+    if (lower.includes('back')) offset.z = 0.5;
+    if (lower.includes('center')) offset.x = 0;
+    return offset;
+  },
+
   toggleFavorite: (catalogId) => {
     const favs = get().favorites.includes(catalogId) ? get().favorites.filter(x => x !== catalogId) : [...get().favorites, catalogId];
     saveFavs(favs);
@@ -339,4 +438,3 @@ export const useApp = create<AppState>((set, get) => ({
     return get().projects.find(p => p.id === id) || null;
   },
 }));
-

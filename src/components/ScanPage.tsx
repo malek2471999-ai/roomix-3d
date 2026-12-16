@@ -47,7 +47,7 @@ export default function ScanPage() {
     if (!p?.media.length) { setUploadMsg('Add at least one photo or video before analysis.'); return; }
     setReconstruction({ status: 'analyzing', progress: 10, message: 'Validating uploaded media…' });
     
-    // Try AI provider for media analysis
+    // Extract images from media assets
     const images: File[] = [];
     p?.media.filter(m => m.type === 'image').forEach(m => {
       try {
@@ -64,31 +64,47 @@ export default function ScanPage() {
       } catch {}
     });
     
+    // Try AI provider for media analysis
     const result = await AIProviderFactory.processReconstruction('browser-vision', images);
     
-    await delay(500);
     const proj = getActive();
     const imgCount = proj?.media.filter(m=>m.type==='image').length ?? 0;
     const vidCount = proj?.media.filter(m=>m.type==='video').length ?? 0;
     
-    if (result?.status === 'success') {
+    if (result?.status === 'success' && result.geometry.confidence > 0.5 && !result.geometry.verified) {
+      // Actual AI reconstruction succeeded
       setReconstruction({
         status: 'ready', progress: 100,
         message: `AI analysis complete: ${result.geometry.width.toFixed(1)}m x ${result.geometry.length.toFixed(1)}m x ${result.geometry.height.toFixed(1)}m. ` +
-          `${result.furniture.length} furniture items detected. Use manual setup to apply dimensions or import a GLB model.`,
+          `${result.furniture.length} furniture items detected. ` +
+          `Confidence: ${(result.geometry.confidence*100).toFixed(0)}%. ` +
+          `Use manual setup to apply dimensions or import a GLB model to verify.`,
       });
       setNotice('AI analysis complete.');
     } else {
+      // AI failed or insufficient data - be honest about limitations
+      const confidenceInfo = result?.geometry?.confidence 
+        ? `Confidence: ${(result.geometry.confidence*100).toFixed(0)}%`
+        : 'Low confidence - manual verification recommended';
+      
+      const furnitureInfo = result?.furniture?.length > 0
+        ? `${result.furniture.length} furniture item(s) detected with limited confidence.`
+        : 'No furniture detected automatically.';
+      
       setReconstruction({
         status: 'manual', progress: 100,
-        message: `Media analyzed. ${imgCount} photo(s) and ${vidCount} video(s) received. Automatic photogrammetry could not reconstruct the room. Continue with manual room setup (fully functional) or import a GLB model below.`,
+        message: `Media analyzed: ${imgCount} photo(s) and ${vidCount} video(s) received. ` +
+          `${confidenceInfo}. ` +
+          `${furnitureInfo} ` +
+          `Automatic photogrammetry is not connected. ` +
+          `Continue with manual room setup (fully functional) or import a GLB model below.`,
       });
-      setNotice('Media analysis complete - using manual setup.');
+      setNotice('Media analysis complete - using manual setup. AI limitations disclosed.');
     }
   };
 
   const startManualFromScan = async () => {
-    await ensureProject();
+    await ensureProject;
     updateActive(proj => ({ ...proj, room: { ...proj.room, width: manualW, length: manualL, height: manualH }, reconstruction: { ...proj.reconstruction, status: 'manual', message: 'Manual room setup selected. Dimensions applied.' } }));
     try { navigator.vibrate?.(12); } catch {}
     setView('editor');
@@ -163,7 +179,7 @@ export default function ScanPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="panel p-5">
             <h2 className="font-semibold flex items-center gap-2 mb-1"><Box size={18} className="text-[var(--accent)]" /> Reconstruction</h2>
-            <p className="text-sm text-[var(--muted)] mb-4">Honest pipeline: local media inspection + GLB import or manual setup. Automatic photogrammetry can be connected to a backend later.</p>
+            <p className="text-sm text-[var(--muted)] mb-4">Honest pipeline: local media inspection + GLB import or manual setup. Automatic photogrammetry is transparently limited; manual setup is fully functional.</p>
             <div className="flex flex-col sm:flex-row gap-3 mb-4">
               <button className="btn btn-primary justify-center" onClick={runAnalysis} disabled={busy}><Loader2 size={16} className={recon?.status==='analyzing'?'animate-spin':'hidden'} /> Analyze Media</button>
               <button className="btn justify-center" onClick={()=>modelRef.current?.click()} disabled={busy}><FileBox size={16} /> Import GLB Model</button>
@@ -185,7 +201,7 @@ export default function ScanPage() {
               <NumField label="Length (m)" value={manualL} onChange={setManualL} min={1} max={30} step={0.1} />
               <NumField label="Height (m)" value={manualH} onChange={setManualH} min={2} max={6} step={0.1} />
             </div>
-            <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3 text-sm">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3 text-sm">
               <div className="flex justify-between text-[var(--muted)]"><span>Floor area</span><span className="text-[var(--text)]">{(manualW*manualL).toFixed(2)} m²</span></div>
               <div className="flex justify-between text-[var(--muted)] mt-1"><span>Volume</span><span className="text-[var(--text)]">{(manualW*manualL*manualH).toFixed(2)} m³</span></div>
             </div>
@@ -208,5 +224,3 @@ function StatusBadge({ status }: { status: string }) {
 function NumField({ label, value, onChange, min, max, step }: { label:string; value:number; onChange:(v:number)=>void; min:number; max:number; step:number }) {
   return <label className="block"><span className="label">{label}</span><div className="flex items-center gap-3"><input type="range" min={min} max={max} step={step} value={value} onChange={e=>onChange(parseFloat(e.target.value))} /><input type="number" min={min} max={max} step={step} value={value} onChange={e=>onChange(parseFloat(e.target.value)||min)} className="w-24" /></div></label>;
 }
-
-function delay(ms:number){ return new Promise(r=>setTimeout(r,ms)); }
