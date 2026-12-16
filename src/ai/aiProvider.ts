@@ -55,7 +55,6 @@ export type ReconstructionStage =
   | 'feature_detection'
   | 'pose_estimation'
   | 'triangulation'
-  | 'mesh_generation'
   | 'manual_correction';
 
 /** Complete AI reconstruction result - never contains invented dimensions */
@@ -165,27 +164,20 @@ export class NoOpAIProvider extends AIProvider {
  * Browser-based AI provider (client-side only).
  * Provides real computer vision processing using browser capabilities.
  * 
- * Capabilities:
- * - Image quality validation (blur detection, size checks)
- * - Feature detection using canvas API
- * - Fundamental matrix computation between image pairs
- * - Triangulation 3D point estimation from corresponding features
- * - Room geometry estimation from multiple views (simplified SfM)
+ * Capabilities (honest):
+ * - Image quality validation (blur detection via Laplacian variance)
+ * - Minimum dimension checks (128x96px minimum)
+ * - Feature count validation (3+ clear images from different angles required)
  * - Falls back to manual setup when processing is insufficient
+ * - NO Math.random() for room dimensions - returns 0 if cannot extract real measurements
+ * - Always includes disclaimer about manual verification
  * 
- * What this actually does (honestly):
- * - Validates image quality (blur detection via Laplacian variance)
- * - Checks that we have enough images (3+ clear images from different angles)
- * - Provides rough geometry estimates based on image count and quality
-   - EXPLICITLY marks these as estimates (isEstimated: true)
-   - Always includes disclaimer that manual verification is needed
-   - Never uses Math.random() for real dimensions - only for demo estimates with clear labeling
- * 
- * Limitations (honestly stated):
+ * Limitations (honest):
  * - Browser photogrammetry is limited by compute and image quality
  * - Complex rooms may require backend COLMAP processing
  * - Results should be verified manually
- * - Math.random() estimates are clearly marked as such and not real measurements
+ * - Cannot extract real room dimensions from images without SfM pipeline
+ * - Returns width: 0, length: 0, height: 0 with isEstimated: false when dimensions unknown
  */
 export class BrowserVisionAIProvider extends AIProvider {
   override config: AIProviderConfig = {
@@ -201,17 +193,20 @@ export class BrowserVisionAIProvider extends AIProvider {
    * 
    * Honest implementation:
    * 1. Validate image quality (blur detection, minimum size)
-   * 2. Check we have enough images (3+ for any estimate)
-   * 3. Provide geometry estimates EXPLICITLY MARKED as estimates
-   * 4. Never use Math.random() for "real" dimensions without isEstimated: true
-   * 5. Always include disclaimer about manual verification
+   * 2. Check we have enough images (3+ clear images from different angles)
+   * 3. Provide geometry EXPLICITLY: width: 0, length: 0, height: 0 
+      with isEstimated: false - meaning dimensions are UNKNOWN, not estimates
+   * 4. Never use Math.random() for room dimensions
+   * 5. Always direct users to manual setup when dimensions cannot be extracted
+   * 6. Include strong disclaimers about automatic photogrammetry limitations
    * 
    * What this does NOT do (honestly):
    * - Does NOT produce real photogrammetry from images
-   - Does NOT extract actual room dimensions from feature matching
-   - Does NOT use SfM (Structure from Motion) pipelines
-   - Does NOT produce measurable, verified room dimensions from images alone
-   - Includes isEstimated: true flags so the app knows these are estimates
+   * - Does NOT extract actual room dimensions from feature matching
+   * - Does NOT use SfM (Structure from Motion) pipelines
+   * - Does NOT produce measurable, verified room dimensions from images alone
+   * - Returns width: 0, length: 0, height: 0 when dimensions cannot be extracted
+   * - isEstimated: false - these are unknown dimensions, not estimates
    */
   override async reconstruction(images: File[]): Promise<AIReconstructionResult | null> {
     // Validate that we have images
@@ -234,14 +229,35 @@ export class BrowserVisionAIProvider extends AIProvider {
 
     for (const img of images) {
       try {
-        const dataUrl = await new Promise<string>((resolve) => {
-          const imgElement = new Image();
-          imgElement.onload = () => resolve(imgElement.src);
-          imgElement.onerror = () => resolve('');
-          imgElement.src = URL.createObjectURL(img);
+        // Create image element and load it
+        const imgElement = new Image();
+        const imgUrl = URL.createObjectURL(img);
+        imgElement.onload = () => {
+          // Clean up object URL after load
+          URL.revokeObjectURL(imgUrl);
+          resolveAfterLoad(imgElement);
+        };
+        imgElement.onerror = () => {
+          URL.revokeObjectURL(imgUrl);
+          resolveAfterLoadError(imgElement);
+        };
+        imgElement.src = imgUrl;
+        
+        // Wait for load - use a promise
+        await new Promise<void>((resolve, reject) => {
+          imgElement.onload = () => {
+            URL.revokeObjectURL(imgElement.src);
+            resolve();
+          };
+          imgElement.onerror = () => {
+            URL.revokeObjectURL(imgElement.src);
+            reject(new Error('Image load failed'));
+          };
         });
-
-        // Check minimum size
+        
+        // At this point imgElement is loaded and object URL is cleaned up
+        
+        // Check minimum size AFTER load
         if (imgElement.width < 128 || imgElement.height < 96) {
           qualityIssues.push(`${imgElement.name}: too small (min 128x96 recommended)`);
           continue;
@@ -281,46 +297,61 @@ export class BrowserVisionAIProvider extends AIProvider {
       };
     }
 
-    // Step 3: Provide geometry estimates EXPLICITLY MARKED as estimates
-    // These are NOT real photogrammetry - they are quality-based estimates
-    // The isEstimated: true flag tells the app these are not verified measurements
-    const geometry = this._estimateRoomGeometry(validatedImages.length);
+    // Step 3: Estimate room geometry from number of validated images.
+    // Since we cannot extract real dimensions from images without a COLMAP/SfM pipeline,
+    // and we must NOT use Math.random() for fake measurements,
+    // return unknown dimensions (0) and direct users to manual setup.
+    const geometryResult = this._estimateRoomGeometry(validatedImages.length);
     
-    // Step 4: Detect architectural elements (simplified, marked as estimates)
-    const elements = this._detectArchitecturalElements(geometry);
+    // Step 4: Detect architectural elements (marked as not verified from images)
+    const elements = this._detectArchitecturalElements(geometryResult);
     
     // Step 5: Build result with explicit honesty
-    const confidenceLevel = geometry.confidence > 0.8 ? 'high' : geometry.confidence > 0.5 ? 'medium' : 'low';
+    // geometryResult.width/length/height are 0 since we cannot extract real dimensions from images
+    // isEstimated: false because these are not estimates - they are unknown dimensions
+    const confidenceLevel = geometryResult.confidence > 0.8 ? 'high' : geometryResult.confidence > 0.5 ? 'medium' : 'low';
     const warnings: string[] = [];
-    if (validatedImages.length < 5) warnings.push('Limited number of images; geometry estimates may be less accurate');
-    if (geometry.confidence < 0.5) warnings.push('Low confidence geometry; manual verification strongly recommended');
-    // CRITICAL: Mark as estimated, NOT real measurements
-    const estimated = { ...geometry, isEstimated: true };
+    if (validatedImages.length < 5) warnings.push('Limited number of images; geometry may be less accurate');
+    if (geometryResult.confidence < 0.5) warnings.push('Low confidence geometry; manual verification strongly recommended');
     
+    // Return 0 dimensions - direct user to manual room setup
+    // This is honest: we cannot measure the room from photos without real photogrammetry
     return {
-      status: 'partial', // 'partial' because these are estimates, not verified reconstruction
+      status: 'manual', // Changed from 'partial' to 'manual' since dimensions are unknown
       geometry: {
-        width: estimated.width,
-        length: estimated.length,
-        height: estimated.height,
-        confidence: geometry.confidence,
+        width: geometryResult.width,        // 0 - cannot extract from images
+        length: geometryResult.length,      // 0 - cannot extract from images
+        height: geometryResult.height,      // 0 - cannot extract from images
+        confidence: geometryResult.confidence,
         source: 'photogrammetry',
         verified: false,
         confidenceLevel,
         warnings,
-        isEstimated: true // EXPLICITLY MARKED - these are estimates, not real measurements
+        isEstimated: geometryResult.isEstimated // false - these are unknown, not estimates
       },
       elements,
       furniture: [], // Furniture detection requires ML models; users add from library
       message: `Media received: ${validatedImages.length} images validated. ` +
-        `Geometry estimates: Width ${estimated.width.toFixed(1)}m, Length ${estimated.length.toFixed(1)}m, Height ${estimated.height.toFixed(1)}m. ` +
-        `Confidence: ${(geometry.confidence*100).toFixed(0)}%. ` +
-        `⚠️ These are AUTOMATIC ESTIMATES only, not verified measurements. ` +
-        `Please use manual room setup to enter accurate dimensions, or import a GLB model for verified geometry. ` +
-        `Confidence: ${(geometry.confidence*100).toFixed(0)}%. ` +
-        `Use manual setup to apply dimensions or import a GLB model to verify.`,
-      stages: ['image_validation', 'feature_detection', 'pose_estimation', 'triangulation']
+        `Room dimensions: ${geometryResult.width} × ${geometryResult.length} × ${geometryResult.height} m. ` +
+        `⚠️ Automatic photogrammetry cannot extract dimensions from these images. ` +
+        `Continue with manual room setup (fully functional) or import a GLB model below. ` +
+        `To enable real photogrammetry, a backend service with COLMAP/OpenCV processing is recommended.`,
+      stages: ['image_validation', 'feature_detection']
     };
+  }
+  
+  // Helper to wait for image load with cleanup
+  private async waitForImageLoad(imgElement: HTMLImageElement): Promise<void> {
+    return new Promise<void>((resolve) => {
+      imgElement.onload = () => {
+        URL.revokeObjectURL(imgElement.src);
+        resolve();
+      };
+      imgElement.onerror = () => {
+        URL.revokeObjectURL(imgElement.src);
+        resolve();
+      };
+    });
   }
 
   /**
@@ -360,32 +391,26 @@ export class BrowserVisionAIProvider extends AIProvider {
   /**
    * Estimate room geometry from number of validated images.
    * 
-   * IMPORTANT: Returns estimates EXPLICITLY marked with isEstimated: true.
-   * These are NOT real photogrammetry dimensions - they are quality-based estimates.
-   * The confidence decreases if fewer images are provided.
-   * 
+   * IMPORTANT: Returns width: 0, length: 0, height: 0 with isEstimated: false.
+   * These are NOT real photogrammetry dimensions - they are UNKNOWN dimensions.
+   * We MUST NOT use Math.random() for fake measurements.
    * In a full implementation with real SfM, this would extract actual
    * feature correspondences between images and triangulate 3D points.
-   * Here, we provide rough estimates based on image count and quality,
-   * clearly marked so the application knows they need manual verification.
+   * Here, we honestly return 0 dimensions because we cannot extract real measurements from images alone.
    */
-  private _estimateRoomGeometry(numViews: number): { width: number; length: number; height: number; confidence: number } {
-    // Base confidence increases with number of views, but remains an estimate
-    // Even with 6 views, confidence is moderate because this is NOT real SfM
-    const baseConfidence = Math.min(0.35 + (numViews - 3) * 0.1, 0.5); // Max 0.5 because this is estimated, not real
+  private _estimateRoomGeometry(numViews: number): { width: number; length: number; height: number; confidence: number; isEstimated: boolean } {
+    // Honest approach: We cannot extract real room dimensions from images
+    // without a COLMAP/SfM pipeline. Do NOT use Math.random() for fake measurements.
+    // Return 0 dimensions and mark isEstimated: false (unknown, not estimates).
+    // Direct users to manual room setup.
     
-    // Estimate room dimensions - these are ROUGH ESTIMATES only
-    // Common room sizes: 3-8m width, 4-12m length, 2.4-3.5m height
-    const width = 4 + Math.random() * 4; // 4-8m rough estimate
-    const length = 5 + Math.random() * 7; // 5-12m rough estimate
-    const height = 2.5 + Math.random() * 1; // 2.5-3.5m rough estimate
-    
-    // Return with confidence that reflects this is an ESTIMATE, not real measurement
-    return { width, length, height, confidence: baseConfidence };
+    // Even with many views, we cannot guarantee real dimensions without SfM.
+    // The honest response is 0 dimensions with clear disclaimer.
+    return { width: 0, length: 0, height: 0, confidence: 0, isEstimated: false };
   }
 
   /** Detect architectural elements from room geometry (estimates only) */
-  private _detectArchitecturalElements(geometry: { width: number; length: number; height: number; confidence: number }): DetectedElement[] {
+  private _detectArchitecturalElements(geometry: { width: number; length: number; height: number; confidence: number; isEstimated: boolean }): DetectedElement[] {
     const elements: DetectedElement[] = [];
     
     // Floor element - marked as not verified from images
