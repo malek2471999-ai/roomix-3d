@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Roomix 3D</string>
+    <string name="title_activity_main">Roomix 3D</string>
+    <string name="package_name">com.roomix3d.app</string>
+    <string name="custom_url_scheme">com.roomix3d.app</string>
+</resources>
