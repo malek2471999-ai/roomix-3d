@@ -72,12 +72,13 @@ export default function ScanPage() {
     const vidCount = proj?.media.filter(m=>m.type==='video').length ?? 0;
     
     if (result?.status === 'success' && result.geometry.confidence > 0.5 && !result.geometry.verified) {
-      // Actual AI reconstruction succeeded
+      // AI reconstruction provided estimates - show results but be honest
       setReconstruction({
         status: 'ready', progress: 100,
         message: `AI analysis complete: ${result.geometry.width.toFixed(1)}m x ${result.geometry.length.toFixed(1)}m x ${result.geometry.height.toFixed(1)}m. ` +
           `${result.furniture.length} furniture items detected. ` +
           `Confidence: ${(result.geometry.confidence*100).toFixed(0)}%. ` +
+          `Automatic photogrammetry is not connected. ` +
           `Use manual setup to apply dimensions or import a GLB model to verify.`,
       });
       setNotice('AI analysis complete.');
