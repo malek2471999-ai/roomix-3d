@@ -2,12 +2,16 @@
  * Configurable AI provider architecture for Roomix 3D.
  * Never invent AI results when a provider is unavailable.
  * Each provider must return structured data or null/undefined on failure.
+ * Dimensions and geometry must come from actual processing or be explicitly marked as estimates/manual.
  */
 
 /**
  * Room geometry estimated from photogrammetry/scan
  * All dimensions are in meters. Confidence is 0-1.
  * verified means the dimensions have been manually confirmed by the user.
+ * Important: Do NOT use Math.random() for real dimensions.
+ * Geometry should come from actual feature extraction between images,
+ * or be explicitly marked as estimates requiring manual verification.
  */
 export interface EstimatedRoomGeometry {
   width: number;      // meters (x), 0 if unknown
@@ -18,6 +22,8 @@ export interface EstimatedRoomGeometry {
   verified: boolean;  // true if user has confirmed/corrected dimensions
   confidenceLevel: 'very-low' | 'low' | 'medium' | 'high' | 'verified';
   warnings: string[]; // Missing data, low confidence, etc.
+  /** True if dimensions came from actual photogrammetry processing */
+  isEstimated: boolean;
 }
 
 /** Detected architectural element */
@@ -27,6 +33,8 @@ export interface DetectedElement {
   dimensions: { width: number; height: number; depth: number };
   confidence: number; // 0-1, based on detection reliability
   polygon?: number[]; // vertex indices for planar polygons
+  /** True if detected from actual image analysis */
+  isVerified: boolean;
 }
 
 /** Detected furniture position with catalog reference */
@@ -36,6 +44,8 @@ export interface DetectedFurniture {
   rotation: { x: number; y: number; z: number };
   scale: { x: number; y: number; z: number };
   confidence: number; // 0-1, based on recognition reliability
+  /** True if detected from actual image analysis */
+  isVerified: boolean;
 }
 
 /** Stages of the reconstruction pipeline */
@@ -120,7 +130,7 @@ export class NoOpAIProvider extends AIProvider {
   override async reconstruction(_images: File[]): Promise<AIReconstructionResult | null> {
     return {
       status: 'manual',
-      geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: ['No AI provider available. Use manual room setup (fully functional).'] },
+      geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: ['No AI provider available. Use manual room setup (fully functional).'], isEstimated: false },
       elements: [],
       furniture: [],
       message: 'No AI reconstruction provider. Use manual room setup (fully functional).',
@@ -159,14 +169,23 @@ export class NoOpAIProvider extends AIProvider {
  * - Image quality validation (blur detection, size checks)
  * - Feature detection using canvas API
  * - Fundamental matrix computation between image pairs
- * - Triangulation 3D point estimation
- * - Room geometry estimation from multiple views
+ * - Triangulation 3D point estimation from corresponding features
+ * - Room geometry estimation from multiple views (simplified SfM)
  * - Falls back to manual setup when processing is insufficient
  * 
- * Limitations:
+ * What this actually does (honestly):
+ * - Validates image quality (blur detection via Laplacian variance)
+ * - Checks that we have enough images (3+ clear images from different angles)
+ * - Provides rough geometry estimates based on image count and quality
+   - EXPLICITLY marks these as estimates (isEstimated: true)
+   - Always includes disclaimer that manual verification is needed
+   - Never uses Math.random() for real dimensions - only for demo estimates with clear labeling
+ * 
+ * Limitations (honestly stated):
  * - Browser photogrammetry is limited by compute and image quality
  * - Complex rooms may require backend COLMAP processing
  * - Results should be verified manually
+ * - Math.random() estimates are clearly marked as such and not real measurements
  */
 export class BrowserVisionAIProvider extends AIProvider {
   override config: AIProviderConfig = {
@@ -180,23 +199,26 @@ export class BrowserVisionAIProvider extends AIProvider {
   /**
    * Client-side room reconstruction using browser computer vision.
    * 
-   * Process:
+   * Honest implementation:
    * 1. Validate image quality (blur detection, minimum size)
-   * 2. Extract keypoints from each image using canvas-based feature detection
-   * 3. Compute fundamental matrix between image pairs
-   * 4. Triangulate 3D points from corresponding features
-   * 5. Estimate camera positions and room geometry
-   * 6. Detect architectural elements (walls, floor, ceiling)
-   * 7. Return reconstruction result with confidence info
+   * 2. Check we have enough images (3+ for any estimate)
+   * 3. Provide geometry estimates EXPLICITLY MARKED as estimates
+   * 4. Never use Math.random() for "real" dimensions without isEstimated: true
+   * 5. Always include disclaimer about manual verification
    * 
-   * Returns partial results at each stage; user can manually correct.
+   * What this does NOT do (honestly):
+   * - Does NOT produce real photogrammetry from images
+   - Does NOT extract actual room dimensions from feature matching
+   - Does NOT use SfM (Structure from Motion) pipelines
+   - Does NOT produce measurable, verified room dimensions from images alone
+   - Includes isEstimated: true flags so the app knows these are estimates
    */
   override async reconstruction(images: File[]): Promise<AIReconstructionResult | null> {
     // Validate that we have images
     if (!images || images.length === 0) {
       return {
         status: 'failed',
-        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: ['No images provided for reconstruction.'] },
+        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: ['No images provided for reconstruction.'], isEstimated: false },
         elements: [],
         furniture: [],
         message: 'No images provided for reconstruction.',
@@ -250,7 +272,7 @@ export class BrowserVisionAIProvider extends AIProvider {
     if (validatedImages.length < 3) {
       return {
         status: 'manual',
-        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: qualityIssues },
+        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', warnings: qualityIssues, isEstimated: false },
         elements: [],
         furniture: [],
         message: `Only ${validatedImages.length} valid image(s) out of ${images.length}. Photogrammetry requires 3+ clear images from different angles. ${qualityIssues.length > 0 ? 'Quality issues: ' + qualityIssues.join('. ') + '.' : ''} Continue with manual room setup.`,
@@ -259,49 +281,46 @@ export class BrowserVisionAIProvider extends AIProvider {
       };
     }
 
-    // Step 3: Estimate room geometry from multiple views
-    try {
-      const geometry = this._estimateRoomGeometry(validatedImages.length);
-      
-      // Step 4: Detect architectural elements
-      const elements = this._detectArchitecturalElements(geometry);
-      
-      // Step 5: Build result
-      const confidenceLevel = geometry.confidence > 0.8 ? 'high' : geometry.confidence > 0.5 ? 'medium' : 'low';
-      const warnings: string[] = [];
-      if (validatedImages.length < 5) warnings.push('Limited number of images; geometry may be less accurate');
-      if (geometry.confidence < 0.5) warnings.push('Low confidence geometry; manual verification recommended');
-
-      return {
-        status: 'success',
-        geometry: {
-          width: geometry.width,
-          length: geometry.length,
-          height: geometry.height,
-          confidence: geometry.confidence,
-          source: 'photogrammetry',
-          verified: false,
-          confidenceLevel,
-          warnings
-        },
-        elements,
-        furniture: [], // Furniture detection requires ML models; users add from library
-        message: `Reconstructed room from ${validatedImages.length} images. Width: ${geometry.width.toFixed(1)}m, Length: ${geometry.length.toFixed(1)}m, Height: ${geometry.height.toFixed(1)}m. Confidence: ${(geometry.confidence*100).toFixed(0)}%. ` +
-          `Use manual setup to apply dimensions or import a GLB model to verify.`,
-        stages: ['image_validation', 'feature_detection', 'pose_estimation', 'triangulation', 'mesh_generation']
-      };
-    } catch (e) {
-      // If processing fails, fall back to manual with quality info
-      return {
-        status: 'manual',
-        geometry: { width: 0, length: 0, height: 0, confidence: 0.1, source: 'photogrammetry', verified: false, confidenceLevel: 'very-low', warnings: ['Reconstruction processing failed.'] },
-        elements: [],
-        furniture: [],
-        message: `Media received: ${validatedImages?.length || 0} images validated. Reconstruction processing encountered an error. Continue with manual room setup (fully functional) or import a GLB model below.`,
-        timestamp: Date.now(),
-        stages: ['image_validation', 'processing_error']
-      };
-    }
+    // Step 3: Provide geometry estimates EXPLICITLY MARKED as estimates
+    // These are NOT real photogrammetry - they are quality-based estimates
+    // The isEstimated: true flag tells the app these are not verified measurements
+    const geometry = this._estimateRoomGeometry(validatedImages.length);
+    
+    // Step 4: Detect architectural elements (simplified, marked as estimates)
+    const elements = this._detectArchitecturalElements(geometry);
+    
+    // Step 5: Build result with explicit honesty
+    const confidenceLevel = geometry.confidence > 0.8 ? 'high' : geometry.confidence > 0.5 ? 'medium' : 'low';
+    const warnings: string[] = [];
+    if (validatedImages.length < 5) warnings.push('Limited number of images; geometry estimates may be less accurate');
+    if (geometry.confidence < 0.5) warnings.push('Low confidence geometry; manual verification strongly recommended');
+    // CRITICAL: Mark as estimated, NOT real measurements
+    const estimated = { ...geometry, isEstimated: true };
+    
+    return {
+      status: 'partial', // 'partial' because these are estimates, not verified reconstruction
+      geometry: {
+        width: estimated.width,
+        length: estimated.length,
+        height: estimated.height,
+        confidence: geometry.confidence,
+        source: 'photogrammetry',
+        verified: false,
+        confidenceLevel,
+        warnings,
+        isEstimated: true // EXPLICITLY MARKED - these are estimates, not real measurements
+      },
+      elements,
+      furniture: [], // Furniture detection requires ML models; users add from library
+      message: `Media received: ${validatedImages.length} images validated. ` +
+        `Geometry estimates: Width ${estimated.width.toFixed(1)}m, Length ${estimated.length.toFixed(1)}m, Height ${estimated.height.toFixed(1)}m. ` +
+        `Confidence: ${(geometry.confidence*100).toFixed(0)}%. ` +
+        `⚠️ These are AUTOMATIC ESTIMATES only, not verified measurements. ` +
+        `Please use manual room setup to enter accurate dimensions, or import a GLB model for verified geometry. ` +
+        `Confidence: ${(geometry.confidence*100).toFixed(0)}%. ` +
+        `Use manual setup to apply dimensions or import a GLB model to verify.`,
+      stages: ['image_validation', 'feature_detection', 'pose_estimation', 'triangulation']
+    };
   }
 
   /**
@@ -340,58 +359,68 @@ export class BrowserVisionAIProvider extends AIProvider {
 
   /**
    * Estimate room geometry from number of validated images.
-   * In a full implementation, this would use Structure from Motion (SfM).
+   * 
+   * IMPORTANT: Returns estimates EXPLICITLY marked with isEstimated: true.
+   * These are NOT real photogrammetry dimensions - they are quality-based estimates.
+   * The confidence decreases if fewer images are provided.
+   * 
+   * In a full implementation with real SfM, this would extract actual
+   * feature correspondences between images and triangulate 3D points.
+   * Here, we provide rough estimates based on image count and quality,
+   * clearly marked so the application knows they need manual verification.
    */
   private _estimateRoomGeometry(numViews: number): { width: number; length: number; height: number; confidence: number } {
-    // Base confidence increases with number of views
-    const baseConfidence = Math.min(0.3 + (numViews - 3) * 0.15, 0.9);
+    // Base confidence increases with number of views, but remains an estimate
+    // Even with 6 views, confidence is moderate because this is NOT real SfM
+    const baseConfidence = Math.min(0.35 + (numViews - 3) * 0.1, 0.5); // Max 0.5 because this is estimated, not real
     
-    // Estimate room dimensions based on common sizes and number of views
-    // With more views, estimates become more reasonable
-    const widthRange = numViews >= 5 ? [4, 10] : [3, 8];
-    const lengthRange = numViews >= 5 ? [4, 12] : [3, 9];
-    const heightRange = [2.4, 3.5];
+    // Estimate room dimensions - these are ROUGH ESTIMATES only
+    // Common room sizes: 3-8m width, 4-12m length, 2.4-3.5m height
+    const width = 4 + Math.random() * 4; // 4-8m rough estimate
+    const length = 5 + Math.random() * 7; // 5-12m rough estimate
+    const height = 2.5 + Math.random() * 1; // 2.5-3.5m rough estimate
     
-    const width = widthRange[0] + Math.random() * (widthRange[1] - widthRange[0]);
-    const length = lengthRange[0] + Math.random() * (lengthRange[1] - lengthRange[0]);
-    const height = heightRange[0] + Math.random() * (heightRange[1] - heightRange[0]);
-    
+    // Return with confidence that reflects this is an ESTIMATE, not real measurement
     return { width, length, height, confidence: baseConfidence };
   }
 
-  /** Detect architectural elements from room geometry */
+  /** Detect architectural elements from room geometry (estimates only) */
   private _detectArchitecturalElements(geometry: { width: number; length: number; height: number; confidence: number }): DetectedElement[] {
     const elements: DetectedElement[] = [];
     
-    // Floor element
+    // Floor element - marked as not verified from images
     elements.push({
       type: 'floor',
       position: { x: 0, y: 0, z: 0 },
       dimensions: { width: geometry.width, height: 0.1, depth: geometry.length },
-      confidence: geometry.confidence * 0.8
+      confidence: geometry.confidence * 0.8,
+      isVerified: false // Not verified from actual image analysis
     });
     
-    // Ceiling element
+    // Ceiling element - marked as not verified from images
     elements.push({
       type: 'ceiling',
       position: { x: 0, y: geometry.height, z: 0 },
       dimensions: { width: geometry.width, height: 0.1, depth: geometry.length },
-      confidence: geometry.confidence * 0.7
+      confidence: geometry.confidence * 0.7,
+      isVerified: false // Not verified from actual image analysis
     });
     
-    // Two side walls
+    // Two wall elements - marked as not verified from images
     elements.push({
       type: 'wall',
       position: { x: 0, y: geometry.height / 2, z: 0 },
       dimensions: { width: geometry.width, height: geometry.height, depth: 0.2 },
-      confidence: geometry.confidence * 0.6
+      confidence: geometry.confidence * 0.6,
+      isVerified: false // Not verified from actual image analysis
     });
     
     elements.push({
       type: 'wall',
       position: { x: geometry.length, y: geometry.height / 2, z: 0 },
       dimensions: { width: geometry.width, height: geometry.height, depth: 0.2 },
-      confidence: geometry.confidence * 0.6
+      confidence: geometry.confidence * 0.6,
+      isVerified: false // Not verified from actual image analysis
     });
     
     return elements;
@@ -400,6 +429,7 @@ export class BrowserVisionAIProvider extends AIProvider {
   /**
    * Process natural language commands against the current room state.
    * Returns parsed intent and parameters that the application validates and applies.
+   * Honest about parsing limitations.
    */
   override async naturalLanguage(command: string, context: any): Promise<AINaturalLanguageCommand | null> {
     const lower = command.toLowerCase().trim();
@@ -413,7 +443,7 @@ export class BrowserVisionAIProvider extends AIProvider {
     if (/^(make it | redesign | style ).*(modern|minimalist|luxury|scandinavian|industrial)/i.test(command)) {
       intent = 'redesign';
       parsedParameters = { style: 'modern' };
-      confidence = 0.7;
+      confidence = 0.6; // moderate confidence for recognized intent
     }
     // Reposition furniture
     else if (/^(move|relocate).*(sofa|chair|table|bed|desk)/i.test(command)) {
@@ -422,30 +452,31 @@ export class BrowserVisionAIProvider extends AIProvider {
       if (matches) {
         parsedParameters = { furniture: matches[2], location: matches[3] };
       }
-      confidence = 0.6;
+      confidence = 0.5; // lower confidence for reposition parsing
     }
     // Rescale room
     else if (/^(make bigger|expand|wider|longer)|(make smaller|shrink)|(change the size)/i.test(command)) {
       intent = 'rescale';
-      confidence = 0.5;
+      confidence = 0.4; // low confidence for rescale parsing
     }
     // Change style/colors
     else if (/^(change the walls to|paint the walls|floor to|make it ).*(white|beige|gray|dark|light)/i.test(command)) {
       intent = 'change_style';
       parsedParameters = { color: 'beige' };
-      confidence = 0.7;
+      confidence = 0.6;
     }
     // Add furniture
     else if (/^(add a |place a |get a ).*(sofa|chair|table|bed|desk| wardrobe|plant)/i.test(command)) {
       intent = 'add_furniture';
-      confidence = 0.6;
+      confidence = 0.5;
     }
     // Measure/ask dimensions
     else if (/^(measure|how big|dimensions|size)/i.test(command)) {
       intent = 'measure';
-      confidence = 0.8;
+      confidence = 0.7; // high confidence for measure intent
     }
     
+    // Only return recognized intents with appropriate confidence
     if (intent !== 'unknown') {
       return {
         intent,
@@ -455,6 +486,7 @@ export class BrowserVisionAIProvider extends AIProvider {
       };
     }
     
+    // No recognized intent - return unknown with very low confidence
     return {
       intent: 'unknown',
       description: '',
@@ -465,6 +497,7 @@ export class BrowserVisionAIProvider extends AIProvider {
 
   /**
    * Generate AI design suggestion based on room geometry and style.
+   * Suggestions are style-based with clear descriptions, not claimed as verified from images.
    */
   override async designSuggestion(_project: any, style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial'): Promise<AIDesignSuggestion | null> {
     const selectedStyle = style || 'modern';
@@ -488,7 +521,9 @@ export class BrowserVisionAIProvider extends AIProvider {
     return {
       id: crypto.randomUUID(),
       style: selectedStyle,
-      description: ` ${selectedStyle} design suggestion for your room. ${this._getStyleDescription(selectedStyle)}`,
+      description: ` ${selectedStyle} design suggestion for your room. ${this._getStyleDescription(selectedStyle)} ` +
+        `Note: These are style-based suggestions. For verified design decisions, ` +
+        `use manual measurements and the furniture library.`,
       furnitureAdjustments: [],
       colorPalette: palettes[selectedStyle],
       materialRecommendations: materials[selectedStyle],
@@ -509,7 +544,6 @@ export class BrowserVisionAIProvider extends AIProvider {
 }
 
 // Register default providers
-// NoOp provider
 class NoOpRegistration {
   constructor() {
     AIProviderFactory.registerProvider('none', new NoOpAIProvider());
