@@ -116,6 +116,46 @@ export default function FurnitureMesh({ item, selected, onSelect, onDragStart }:
             <cylinderGeometry args={[w * 0.5, w * 0.5, h, 20]} />
           </mesh>
         </group>
+      ) : id.startsWith('kitchen-') ? (
+        <group {...common}>
+          <mesh position={[0, h * 0.45, 0]} material={wood} castShadow receiveShadow><boxGeometry args={[w, h * 0.9, d]} /></mesh>
+          <mesh position={[0, h - 0.025, 0]} material={white} castShadow receiveShadow><boxGeometry args={[w + 0.04, 0.05, d + 0.04]} /></mesh>
+          <mesh position={[0, h * 0.45, d / 2 + 0.012]} material={dark}><boxGeometry args={[0.012, h * 0.76, 0.012]} /></mesh>
+          {id === 'kitchen-island' && (
+            <mesh position={[w * 0.12, h + 0.005, 0]} material={metal}><cylinderGeometry args={[w * 0.13, w * 0.13, 0.02, 20]} /></mesh>
+          )}
+        </group>
+      ) : id === 'refrigerator' ? (
+        <group {...common}>
+          <mesh position={[0, h / 2, 0]} material={metal} castShadow receiveShadow><boxGeometry args={[w, h, d]} /></mesh>
+          <mesh position={[0, h * 0.66, d / 2 + 0.01]} material={dark}><boxGeometry args={[w, 0.012, 0.012]} /></mesh>
+          <mesh position={[w * 0.32, h * 0.78, d / 2 + 0.02]} material={dark} castShadow><boxGeometry args={[0.025, h * 0.16, 0.025]} /></mesh>
+          <mesh position={[w * 0.32, h * 0.38, d / 2 + 0.02]} material={dark} castShadow><boxGeometry args={[0.025, h * 0.18, 0.025]} /></mesh>
+        </group>
+      ) : id === 'bathroom-vanity' ? (
+        <group {...common}>
+          <mesh position={[0, h * 0.43, 0]} material={wood} castShadow receiveShadow><boxGeometry args={[w, h * 0.86, d]} /></mesh>
+          <mesh position={[0, h - 0.025, 0]} material={white} castShadow><boxGeometry args={[w + 0.03, 0.05, d + 0.03]} /></mesh>
+          <mesh position={[0, h + 0.01, 0]} material={white}><cylinderGeometry args={[w * 0.24, w * 0.2, 0.03, 20]} /></mesh>
+        </group>
+      ) : id === 'toilet' ? (
+        <group {...common}>
+          <mesh position={[0, h * 0.86, -d * 0.28]} material={white} castShadow><boxGeometry args={[w, h * 0.28, d * 0.28]} /></mesh>
+          <mesh position={[0, h * 0.32, d * 0.08]} material={white} castShadow receiveShadow><cylinderGeometry args={[w * 0.42, w * 0.32, h * 0.55, 22]} /></mesh>
+          <mesh position={[0, h * 0.6, d * 0.08]} material={white} castShadow><cylinderGeometry args={[w * 0.46, w * 0.46, 0.035, 22]} /></mesh>
+        </group>
+      ) : id === 'bathtub' ? (
+        <group {...common}>
+          <mesh position={[0, h * 0.5, 0]} material={white} castShadow receiveShadow><boxGeometry args={[w, h, d]} /></mesh>
+          <mesh position={[0, h + 0.002, 0]} material={glass}><boxGeometry args={[w * 0.84, 0.02, d * 0.7]} /></mesh>
+          <mesh position={[-w * 0.42, h + 0.06, 0]} material={metal} castShadow><cylinderGeometry args={[0.015, 0.015, 0.12, 10]} /></mesh>
+        </group>
+      ) : id === 'shower-screen' ? (
+        <group {...common}>
+          <mesh position={[0, h / 2, 0]} material={glass}><boxGeometry args={[w, h, d]} /></mesh>
+          <mesh position={[0, h / 2, -d / 2]} material={metal} castShadow><boxGeometry args={[w + 0.01, h, 0.025]} /></mesh>
+          <mesh position={[0, h / 2, d / 2]} material={metal} castShadow><boxGeometry args={[w + 0.01, h, 0.025]} /></mesh>
+        </group>
       ) : id === 'door' || id === 'sliding-door' ? (
         <group {...common}>
           <mesh position={[0, h / 2, 0]} material={wood} castShadow receiveShadow><boxGeometry args={[w, h, d]} /></mesh>

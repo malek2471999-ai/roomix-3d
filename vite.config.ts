@@ -1,7 +1,45 @@
 ﻿import { defineConfig } from 'vite'
+import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+/** Emits the exact production asset list consumed by the service worker. */
+function precacheManifest(): Plugin {
+  return {
+    name: 'roomix-precache-manifest',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const assets = [
+        '/',
+        '/index.html',
+        '/manifest.webmanifest',
+        '/icon.svg',
+        '/icon-192.png',
+        '/icon-512.png',
+        ...Object.keys(bundle)
+          .filter((file) => !file.endsWith('.map') && file !== 'sw-precache.json')
+          .map((file) => `/${file}`),
+      ];
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw-precache.json',
+        source: JSON.stringify(Array.from(new Set(assets)), null, 2),
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), precacheManifest()],
+  build: {
+    chunkSizeWarningLimit: 1500,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three') || id.includes('@react-three')) return 'three'
+          if (id.includes('node_modules/react') || id.includes('node_modules/zustand')) return 'react'
+        },
+      },
+    },
+  },
 })

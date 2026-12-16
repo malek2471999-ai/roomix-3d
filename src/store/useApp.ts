@@ -4,6 +4,15 @@ import { createProject, cloneProject, clampItemToRoom, getCatalogItem, newItemId
 import { saveProject, loadProject, deleteProject, listProjects } from '../storage/db';
 import { STYLE_PRESETS, FLOOR_OPTIONS } from '../data/catalog';
 
+const LAST_PROJECT_KEY = 'roomix:lastProjectId';
+const FAV_KEY = 'roomix:favorites';
+const ONBOARD_KEY = 'roomix:onboarded';
+
+function loadFavs(): string[] { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch { return []; } }
+function saveFavs(ids: string[]) { localStorage.setItem(FAV_KEY, JSON.stringify(ids)); }
+
+interface HistoryState { past: Project[]; future: Project[]; }
+
 interface AppState {
   view: ViewMode;
   projects: Project[];
@@ -12,6 +21,9 @@ interface AppState {
   loading: boolean;
   error: string | null;
   notice: string | null;
+  favorites: string[];
+  onboarded: boolean;
+  history: HistoryState;
   // navigation
   setView: (v: ViewMode) => void;
   setNotice: (n: string | null) => void;
@@ -19,18 +31,20 @@ interface AppState {
   // projects
   refreshProjects: () => Promise<void>;
   newProject: (name?: string) => Promise<Project>;
+  ensureActiveProject: (name?: string) => Promise<Project>;
   openProject: (id: string) => Promise<void>;
   closeProject: () => void;
   saveActive: () => Promise<void>;
   renameProject: (id: string, name: string) => Promise<void>;
   duplicateProject: (id: string) => Promise<void>;
   removeProject: (id: string) => Promise<void>;
-  updateActive: (mut: (p: Project) => Project) => void;
+  updateActive: (mut: (p: Project) => Project, recordHistory?: boolean) => void;
   // editor
   selectItem: (id: string | null) => void;
   addFurniture: (catalogId: string) => void;
   updateItem: (id: string, patch: Partial<FurnitureItem>) => void;
   moveItem: (id: string, pos: { x: number; y: number; z: number }) => void;
+  commitMove: (before: Project) => void;
   removeItem: (id: string) => void;
   duplicateItem: (id: string) => void;
   setRoom: (patch: Partial<RoomConfig>) => void;
@@ -40,7 +54,13 @@ interface AppState {
   removeMedia: (id: string) => void;
   setReconstruction: (patch: Partial<ReconstructionState>) => void;
   importReconstructedModel: (name: string, dataUrl: string) => void;
-  // export helpers
+  // misc
+  toggleFavorite: (catalogId: string) => void;
+  setOnboarded: () => void;
+  resetOnboarding: () => void;
+  restoreLastProject: () => Promise<void>;
+  undo: () => void;
+  redo: () => void;
   getActive: () => Project | null;
 }
 
@@ -52,6 +72,9 @@ export const useApp = create<AppState>((set, get) => ({
   loading: false,
   error: null,
   notice: null,
+  favorites: loadFavs(),
+  onboarded: localStorage.getItem(ONBOARD_KEY) === '1',
+  history: { past: [], future: [] },
 
   setView: (v) => set({ view: v, error: null }),
   setNotice: (notice) => set({ notice }),
@@ -70,8 +93,21 @@ export const useApp = create<AppState>((set, get) => ({
   newProject: async (name) => {
     const p = createProject(name);
     await saveProject(p);
+    localStorage.setItem(LAST_PROJECT_KEY, p.id);
     const projects = [p, ...get().projects.filter(x => x.id !== p.id)];
-    set({ projects, activeProjectId: p.id, selectedItemId: null, view: 'editor' });
+    set({ projects, activeProjectId: p.id, selectedItemId: null, view: 'editor', history: { past: [], future: [] } });
+    return p;
+  },
+
+  ensureActiveProject: async (name) => {
+    const existing = get().getActive();
+    if (existing) return existing;
+    // Create silently so the current screen (and its local state) stays mounted.
+    const p = createProject(name);
+    await saveProject(p);
+    localStorage.setItem(LAST_PROJECT_KEY, p.id);
+    const projects = [p, ...get().projects.filter(x => x.id !== p.id)];
+    set({ projects, activeProjectId: p.id, selectedItemId: null, history: { past: [], future: [] } });
     return p;
   },
 
@@ -80,8 +116,8 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       const p = await loadProject(id);
       if (!p) throw new Error('Project not found. It may have been deleted.');
-      set({ activeProjectId: p.id, selectedItemId: null, view: 'editor', loading: false });
-      // also ensure it's in list
+      localStorage.setItem(LAST_PROJECT_KEY, p.id);
+      set({ activeProjectId: p.id, selectedItemId: null, view: 'editor', loading: false, history: { past: [], future: [] } });
       const exists = get().projects.some(x => x.id === p.id);
       if (!exists) set({ projects: [p, ...get().projects] });
     } catch (e: any) {
@@ -89,16 +125,15 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  closeProject: () => set({ activeProjectId: null, selectedItemId: null, view: 'dashboard' }),
+  closeProject: () => set({ activeProjectId: null, selectedItemId: null, view: 'dashboard', history: { past: [], future: [] } }),
 
   saveActive: async () => {
     const p = get().getActive();
     if (!p) return;
     const updated = { ...p, updatedAt: Date.now() };
     await saveProject(updated);
-    set({
-      projects: [updated, ...get().projects.filter(x => x.id !== updated.id)],
-    });
+    localStorage.setItem(LAST_PROJECT_KEY, updated.id);
+    set({ projects: [updated, ...get().projects.filter(x => x.id !== updated.id)] });
   },
 
   renameProject: async (id, name) => {
@@ -123,20 +158,27 @@ export const useApp = create<AppState>((set, get) => ({
     await deleteProject(id);
     const projects = get().projects.filter(x => x.id !== id);
     const activeProjectId = get().activeProjectId === id ? null : get().activeProjectId;
+    if (localStorage.getItem(LAST_PROJECT_KEY) === id) localStorage.removeItem(LAST_PROJECT_KEY);
     set({ projects, activeProjectId, view: activeProjectId ? get().view : 'rooms' });
   },
 
-  updateActive: (mut) => {
+  updateActive: (mut, recordHistory = true) => {
     const id = get().activeProjectId;
     if (!id) return;
     const projects = get().projects;
     const p = projects.find(x => x.id === id);
     if (!p) return;
-    const updated = mut({ ...p });
+    const before = JSON.parse(JSON.stringify(p)) as Project;
+    const updated = mut(JSON.parse(JSON.stringify(p)));
     updated.updatedAt = Date.now();
-    // persist async (fire and forget but safe)
-    saveProject(updated).catch(() => {/* surfaced on manual save */});
-    set({ projects: [updated, ...projects.filter(x => x.id !== id)] });
+    saveProject(updated).catch(() => {});
+    localStorage.setItem(LAST_PROJECT_KEY, updated.id);
+    set((s) => ({
+      projects: [updated, ...projects.filter(x => x.id !== id)],
+      history: recordHistory
+        ? { past: [...s.history.past.slice(-30), before], future: [] }
+        : s.history,
+    }));
   },
 
   selectItem: (id) => set({ selectedItemId: id }),
@@ -145,7 +187,6 @@ export const useApp = create<AppState>((set, get) => ({
     const cat = getCatalogItem(catalogId);
     const p = get().getActive();
     if (!cat || !p) return;
-    // place near center with small offset based on count
     const offset = (p.items.length % 5) * 0.3;
     const item: FurnitureItem = {
       id: newItemId(),
@@ -161,6 +202,7 @@ export const useApp = create<AppState>((set, get) => ({
     const clamped = clampItemToRoom(item, p.room);
     get().updateActive(proj => ({ ...proj, items: [...proj.items, clamped] }));
     set({ selectedItemId: clamped.id, view: 'editor' });
+    try { navigator.vibrate?.(10); } catch {}
   },
 
   updateItem: (id, patch) => {
@@ -178,7 +220,13 @@ export const useApp = create<AppState>((set, get) => ({
     get().updateActive(proj => {
       const items = proj.items.map(it => it.id === id ? clampItemToRoom({ ...it, position: { ...it.position, ...pos } }, proj.room) : it);
       return { ...proj, items };
-    });
+    }, false); // don't spam history during drag
+  },
+  commitMove: (before) => {
+    const current = get().getActive();
+    if (!current) return;
+    saveProject(current).catch(()=>{});
+    set((s) => ({ history: { past: [...s.history.past.slice(-30), before], future: [] } }));
   },
 
   removeItem: (id) => {
@@ -200,7 +248,6 @@ export const useApp = create<AppState>((set, get) => ({
   setRoom: (patch) => {
     get().updateActive(proj => {
       const room = { ...proj.room, ...patch };
-      // keep items in bounds when room shrinks
       const items = proj.items.map(it => clampItemToRoom(it, room));
       return { ...proj, room, items };
     });
@@ -210,13 +257,11 @@ export const useApp = create<AppState>((set, get) => ({
     const preset = STYLE_PRESETS[style];
     get().updateActive(proj => {
       const roomPatch = { ...preset.room };
-      // resolve floor color from floor type if present
       if (roomPatch.floorType) {
         const f = FLOOR_OPTIONS.find(o => o.id === roomPatch.floorType);
         if (f) roomPatch.floorColor = f.color;
       }
       const room = { ...proj.room, ...roomPatch };
-      // gently recolor some furniture for a coherent look (non-destructive: only if default-ish or just override accentable items)
       const accentMap: Record<DesignStyle, { fabric: string; wood: string; metal: string }> = {
         original: { fabric: '#7c8a9a', wood: '#caa57a', metal: '#d6c28b' },
         modern: { fabric: '#6f7f8f', wood: '#8a7a6a', metal: '#2f343a' },
@@ -235,19 +280,56 @@ export const useApp = create<AppState>((set, get) => ({
     });
   },
 
-  addMedia: (assets) => {
-    get().updateActive(proj => ({ ...proj, media: [...assets, ...proj.media] }));
-  },
-  removeMedia: (id) => {
-    get().updateActive(proj => ({ ...proj, media: proj.media.filter(m => m.id !== id) }));
-  },
-  setReconstruction: (patch) => {
-    get().updateActive(proj => ({ ...proj, reconstruction: { ...proj.reconstruction, ...patch } }));
-  },
+  addMedia: (assets) => { get().updateActive(proj => ({ ...proj, media: [...assets, ...proj.media] })); },
+  removeMedia: (id) => { get().updateActive(proj => ({ ...proj, media: proj.media.filter(m => m.id !== id) })); },
+  setReconstruction: (patch) => { get().updateActive(proj => ({ ...proj, reconstruction: { ...proj.reconstruction, ...patch } })); },
   importReconstructedModel: (name, dataUrl) => {
     get().updateActive(proj => ({
       ...proj,
       reconstruction: { ...proj.reconstruction, status: 'ready', progress: 100, message: `Imported model: ${name}`, importedModelName: name, importedModelDataUrl: dataUrl },
+    }));
+  },
+
+  toggleFavorite: (catalogId) => {
+    const favs = get().favorites.includes(catalogId) ? get().favorites.filter(x => x !== catalogId) : [...get().favorites, catalogId];
+    saveFavs(favs);
+    set({ favorites: favs });
+  },
+  setOnboarded: () => { localStorage.setItem(ONBOARD_KEY, '1'); set({ onboarded: true }); },
+  resetOnboarding: () => { localStorage.removeItem(ONBOARD_KEY); set({ onboarded: false }); },
+  restoreLastProject: async () => {
+    const id = localStorage.getItem(LAST_PROJECT_KEY);
+    if (!id) return;
+    const p = await loadProject(id);
+    if (p) {
+      set((s) => ({ activeProjectId: p.id, projects: s.projects.some(x=>x.id===p.id) ? s.projects : [p, ...s.projects] }));
+    }
+  },
+
+  undo: () => {
+    const { past, future } = get().history;
+    const current = get().getActive();
+    if (!past.length || !current) return;
+    const prev = past[past.length - 1];
+    const newPast = past.slice(0, -1);
+    saveProject(prev).catch(()=>{});
+    set((s) => ({
+      projects: [prev, ...s.projects.filter(x => x.id !== prev.id)],
+      history: { past: newPast, future: [current, ...future].slice(0, 30) },
+      selectedItemId: s.selectedItemId && prev.items.some(i=>i.id===s.selectedItemId) ? s.selectedItemId : null,
+    }));
+  },
+  redo: () => {
+    const { past, future } = get().history;
+    const current = get().getActive();
+    if (!future.length || !current) return;
+    const next = future[0];
+    const newFuture = future.slice(1);
+    saveProject(next).catch(()=>{});
+    set((s) => ({
+      projects: [next, ...s.projects.filter(x => x.id !== next.id)],
+      history: { past: [...past, current].slice(-30), future: newFuture },
+      selectedItemId: s.selectedItemId && next.items.some(i=>i.id===s.selectedItemId) ? s.selectedItemId : null,
     }));
   },
 

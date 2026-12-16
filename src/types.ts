@@ -19,7 +19,7 @@ export interface RoomConfig {
   ceilingColor: string;
 }
 
-export type FurnitureCategory = 'seating' | 'beds' | 'tables' | 'storage' | 'lighting' | 'doors_windows' | 'decor';
+export type FurnitureCategory = 'seating' | 'beds' | 'tables' | 'storage' | 'lighting' | 'doors_windows' | 'decor' | 'kitchen' | 'bathroom';
 
 export interface FurnitureItem {
   id: string;

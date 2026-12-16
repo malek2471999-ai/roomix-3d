@@ -24,6 +24,16 @@ export const CATALOG: CatalogItem[] = [
   { id: 'table-lamp', name: 'Table Lamp', category: 'lighting', defaultSize: { x: 0.28, y: 0.55, z: 0.28 }, defaultColor: '#f0e2b6', material: 'metal', tags: ['light'] },
   { id: 'ceiling-light', name: 'Ceiling Light', category: 'lighting', defaultSize: { x: 0.5, y: 0.18, z: 0.5 }, defaultColor: '#f5f0dc', material: 'metal', tags: ['light', 'ceiling'] },
 
+  { id: 'kitchen-counter', name: 'Kitchen Counter', category: 'kitchen', defaultSize: { x: 2.0, y: 0.9, z: 0.6 }, defaultColor: '#d9d4ca', material: 'stone', tags: ['kitchen', 'counter'] },
+  { id: 'kitchen-island', name: 'Kitchen Island', category: 'kitchen', defaultSize: { x: 1.6, y: 0.92, z: 0.9 }, defaultColor: '#c8b9a6', material: 'wood', tags: ['kitchen', 'island'] },
+  { id: 'kitchen-cabinet', name: 'Kitchen Cabinet', category: 'kitchen', defaultSize: { x: 0.8, y: 0.9, z: 0.55 }, defaultColor: '#e6e0d8', material: 'wood', tags: ['kitchen', 'cabinet'] },
+  { id: 'refrigerator', name: 'Refrigerator', category: 'kitchen', defaultSize: { x: 0.7, y: 1.85, z: 0.7 }, defaultColor: '#cfd4d6', material: 'metal', tags: ['kitchen', 'appliance'] },
+
+  { id: 'bathroom-vanity', name: 'Bathroom Vanity', category: 'bathroom', defaultSize: { x: 0.9, y: 0.88, z: 0.5 }, defaultColor: '#d8d2c8', material: 'wood', tags: ['bathroom', 'vanity'] },
+  { id: 'toilet', name: 'Toilet', category: 'bathroom', defaultSize: { x: 0.42, y: 0.78, z: 0.72 }, defaultColor: '#f4f4f2', material: 'plastic', tags: ['bathroom'] },
+  { id: 'bathtub', name: 'Bathtub', category: 'bathroom', defaultSize: { x: 1.7, y: 0.58, z: 0.78 }, defaultColor: '#f4f4f2', material: 'plastic', tags: ['bathroom', 'bath'] },
+  { id: 'shower-screen', name: 'Shower Screen', category: 'bathroom', defaultSize: { x: 0.06, y: 1.9, z: 0.9 }, defaultColor: '#b9dced', material: 'glass', tags: ['bathroom', 'shower'] },
+
   { id: 'door', name: 'Door', category: 'doors_windows', defaultSize: { x: 0.9, y: 2.05, z: 0.08 }, defaultColor: '#b07a4a', material: 'wood', tags: ['door'] },
   { id: 'window', name: 'Window', category: 'doors_windows', defaultSize: { x: 1.2, y: 1.1, z: 0.1 }, defaultColor: '#a9d4f5', material: 'glass', tags: ['window'] },
   { id: 'sliding-door', name: 'Sliding Glass Door', category: 'doors_windows', defaultSize: { x: 1.8, y: 2.1, z: 0.08 }, defaultColor: '#b9dced', material: 'glass', tags: ['door', 'window'] },
@@ -40,9 +50,34 @@ export const CATALOG_CATEGORIES: { id: CatalogItem['category']; label: string }[
   { id: 'tables', label: 'Tables' },
   { id: 'storage', label: 'Storage' },
   { id: 'lighting', label: 'Lighting' },
+  { id: 'kitchen', label: 'Kitchen' },
+  { id: 'bathroom', label: 'Bathroom' },
   { id: 'doors_windows', label: 'Doors & Windows' },
   { id: 'decor', label: 'Decor' },
 ];
+
+/** Room-based filters used by the mobile furniture library. */
+export const ROOM_FILTERS: { id: string; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'bedroom', label: 'Bedroom' },
+  { id: 'living', label: 'Living Room' },
+  { id: 'kitchen', label: 'Kitchen' },
+  { id: 'office', label: 'Office' },
+  { id: 'bathroom', label: 'Bathroom' },
+  { id: 'decor', label: 'Decorations' },
+];
+
+export function matchesRoomFilter(item: CatalogItem, filter: string): boolean {
+  if (filter === 'all') return true;
+  if (item.tags.includes(filter)) return true;
+  if (filter === 'decor') return item.category === 'decor';
+  if (filter === 'bedroom') return item.category === 'beds' || item.tags.includes('bedroom');
+  if (filter === 'kitchen') return item.category === 'kitchen';
+  if (filter === 'bathroom') return item.category === 'bathroom';
+  if (filter === 'office') return item.tags.includes('office');
+  if (filter === 'living') return item.tags.includes('living');
+  return false;
+}
 
 export const FLOOR_OPTIONS: { id: FloorType; label: string; color: string }[] = [
   { id: 'oak', label: 'Oak Wood', color: '#caa472' },

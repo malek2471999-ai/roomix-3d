@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useFloorTexture } from './useFloorTexture';
 import type { RoomConfig } from '../../types';
 
-export default function RoomShell({ room, showGrid }: { room: RoomConfig; showGrid: boolean }) {
+export default function RoomShell({ room, showGrid, showWalls = true }: { room: RoomConfig; showGrid: boolean; showWalls?: boolean }) {
   const floorTex = useFloorTexture(room.floorType, room.floorColor);
 
   const floorMat = useMemo(() => new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85, metalness: 0.05 }), [floorTex]);
@@ -27,24 +27,28 @@ export default function RoomShell({ room, showGrid }: { room: RoomConfig; showGr
         <primitive object={ceilMat} attach="material" />
       </mesh>
 
-      <mesh position={[0, h / 2, -l / 2 - t / 2]} receiveShadow castShadow>
-        <boxGeometry args={[w + t * 2, h, t]} />
-        <primitive object={wallMat} attach="material" />
-      </mesh>
-      <mesh position={[0, h / 2, l / 2 + t / 2]} receiveShadow castShadow>
-        <boxGeometry args={[w + t * 2, h, t]} />
-        <primitive object={wallMat} attach="material" />
-      </mesh>
-      <mesh position={[-w / 2 - t / 2, h / 2, 0]} receiveShadow castShadow>
-        <boxGeometry args={[t, h, l]} />
-        <primitive object={wallMat} attach="material" />
-      </mesh>
-      <mesh position={[w / 2 + t / 2, h / 2, 0]} receiveShadow castShadow>
-        <boxGeometry args={[t, h, l]} />
-        <primitive object={wallMat} attach="material" />
-      </mesh>
+      {showWalls && (
+        <group>
+          <mesh position={[0, h / 2, -l / 2 - t / 2]} receiveShadow castShadow>
+            <boxGeometry args={[w + t * 2, h, t]} />
+            <primitive object={wallMat} attach="material" />
+          </mesh>
+          <mesh position={[0, h / 2, l / 2 + t / 2]} receiveShadow castShadow>
+            <boxGeometry args={[w + t * 2, h, t]} />
+            <primitive object={wallMat} attach="material" />
+          </mesh>
+          <mesh position={[-w / 2 - t / 2, h / 2, 0]} receiveShadow castShadow>
+            <boxGeometry args={[t, h, l]} />
+            <primitive object={wallMat} attach="material" />
+          </mesh>
+          <mesh position={[w / 2 + t / 2, h / 2, 0]} receiveShadow castShadow>
+            <boxGeometry args={[t, h, l]} />
+            <primitive object={wallMat} attach="material" />
+          </mesh>
+        </group>
+      )}
 
-      <Baseboards w={w} l={l} />
+      <Baseboards w={w} l={l} visible={showWalls} />
       {showGrid && <gridHelper args={[Math.max(w, l) + 2, Math.max(10, Math.round(Math.max(w, l) * 2)), '#6a7078', '#3a3f45']} position={[0, 0.01, 0]} />}
 
       {/* Dimension labels as simple 3D lines */}
@@ -70,7 +74,8 @@ function DimensionLines({ w, l, h }: { w: number; l: number; h: number }) {
   );
 }
 
-function Baseboards({ w, l }: { w: number; l: number }) {
+function Baseboards({ w, l, visible }: { w: number; l: number; visible: boolean }) {
+  if (!visible) return null;
   const mat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#e8e4de', roughness: 0.7 }), []);
   const h = 0.07;
   const d = 0.02;
@@ -83,3 +88,4 @@ function Baseboards({ w, l }: { w: number; l: number }) {
     </group>
   );
 }
+

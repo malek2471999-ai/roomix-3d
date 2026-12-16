@@ -1,89 +1,76 @@
 ﻿import { Suspense, useRef, useState, useCallback, useEffect } from 'react';
 import { Canvas } from '@react-three/fiber';
-import { Environment, ContactShadows, Html, useGLTF } from '@react-three/drei';
+import { ContactShadows, Html, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { useApp } from '../store/useApp';
 import RoomShell from './editor/RoomShell';
 import FurnitureMesh from './editor/FurnitureMesh';
 import { CameraController } from './editor/CameraController';
-import { Eye, Move3D, Grid3X3, Sun, Moon, ImageDown, Box, Ruler, Save, Pencil } from 'lucide-react';
+import { Eye, Move3D, Grid3X3, Sun, Moon, ImageDown, Box, Ruler, Save, Armchair, Paintbrush, Lightbulb, Layers3, Undo2, Redo2, X, Plus, RotateCw, Trash2, Copy } from 'lucide-react';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { downloadBlob, downloadText, slugify, snap, clamp } from '../utils';
+import { CATALOG, ROOM_FILTERS, matchesRoomFilter, FLOOR_OPTIONS, WALL_COLORS, STYLE_PRESETS } from '../data/catalog';
+import type { DesignStyle } from '../types';
+
+type Sheet = 'furniture' | 'walls' | 'floor' | 'lighting' | 'measure' | 'export' | 'view' | null;
 
 export default function EditorPage() {
-  const { getActive, selectedItemId, selectItem, moveItem, setRoom, addFurniture, saveActive, setView, renameProject, setNotice } = useApp();
+  const store = useApp();
+  const { getActive, selectedItemId, selectItem, moveItem, commitMove, setRoom, addFurniture, saveActive, setView, setNotice, undo, redo, applyStyle, history } = store;
   const project = getActive();
   const [mode, setMode] = useState<'orbit' | 'first'>('orbit');
   const [showGrid, setShowGrid] = useState(true);
   const [day, setDay] = useState(true);
+  const [showWalls, setShowWalls] = useState(true);
   const [showMeasure, setShowMeasure] = useState(false);
-  const [editingName, setEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState('');
+  const [sheet, setSheet] = useState<Sheet>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Group>(null);
-  const dragging = useRef<{ id: string; offset: THREE.Vector3; plane: THREE.Plane } | null>(null);
+  const dragging = useRef<{ id: string; offset: THREE.Vector3; plane: THREE.Plane; before: any } | null>(null);
   const raycaster = useRef(new THREE.Raycaster());
   const pointer = useRef(new THREE.Vector2());
   const cameraRef = useRef<THREE.Camera | null>(null);
 
-  useEffect(() => { setNameDraft(project?.name || ''); }, [project?.id]);
+  useEffect(() => {
+    if (!project) return;
+    const t = setTimeout(() => { saveActive().catch(()=>{}); }, 1200);
+    return () => clearTimeout(t);
+  }, [project?.updatedAt]); // eslint-disable-line
 
   const onExportPng = useCallback(() => {
     const canvas = canvasWrapRef.current?.querySelector('canvas');
     if (!canvas) return;
-    canvas.toBlob((blob) => {
-      if (blob) downloadBlob(blob, `${slugify(project?.name || 'roomix')}.png`);
-    }, 'image/png');
+    canvas.toBlob((blob) => { if (blob) downloadBlob(blob, `${slugify(project?.name || 'roomix')}.png`); }, 'image/png');
   }, [project?.name]);
 
   const onExportGlb = useCallback(() => {
     if (!sceneRef.current) return;
-    const exporter = new GLTFExporter();
-    exporter.parse(
-      sceneRef.current,
-      (result) => {
-        const blob = new Blob([result as ArrayBuffer], { type: 'model/gltf-binary' });
-        downloadBlob(blob, `${slugify(project?.name || 'roomix')}.glb`);
-      },
-      (err) => { console.error(err); alert('GLB export failed. See console for details.'); },
-      { binary: true }
-    );
-  }, [project?.name]);
+    new GLTFExporter().parse(sceneRef.current,
+      (result) => downloadBlob(new Blob([result as ArrayBuffer], { type: 'model/gltf-binary' }), `${slugify(project?.name || 'roomix')}.glb`),
+      () => setNotice('GLB export failed.'),
+      { binary: true });
+  }, [project?.name, setNotice]);
 
-  const onExportJson = useCallback(() => {
-    if (!project) return;
-    downloadText(JSON.stringify(project, null, 2), `${slugify(project.name)}.json`);
-  }, [project]);
-
+  const onExportJson = useCallback(() => { if (project) downloadText(JSON.stringify(project, null, 2), `${slugify(project.name)}.json`); }, [project]);
   const onExportReport = useCallback(() => {
     if (!project) return;
     const r = project.room;
     const lines = [
-      `ROOMIX 3D - Room Measurements Report`,
-      `===================================`,
-      `Project: ${project.name}`,
-      `Date: ${new Date().toLocaleString()}`,
-      ``,
-      `ROOM DIMENSIONS`,
-      `  Width:  ${r.width.toFixed(2)} m (${(r.width*100).toFixed(0)} cm)`,
+      'ROOMIX 3D — Room Measurements Report',
+      `Project: ${project.name}`, `Date: ${new Date().toLocaleString()}`, '',
+      'ROOM DIMENSIONS',
+      `  Width: ${r.width.toFixed(2)} m (${(r.width*100).toFixed(0)} cm)`,
       `  Length: ${r.length.toFixed(2)} m (${(r.length*100).toFixed(0)} cm)`,
       `  Height: ${r.height.toFixed(2)} m (${(r.height*100).toFixed(0)} cm)`,
       `  Floor area: ${(r.width*r.length).toFixed(2)} m²`,
-      `  Volume: ${(r.width*r.length*r.height).toFixed(2)} m³`,
-      `  Wall color: ${r.wallColor}`,
-      `  Floor: ${r.floorType} (${r.floorColor})`,
-      ``,
+      `  Volume: ${(r.width*r.length*r.height).toFixed(2)} m³`, '',
       `FURNITURE (${project.items.length} items)`,
-      ...project.items.map((it, i) => `  ${i+1}. ${it.name} - pos(${it.position.x.toFixed(2)}, ${it.position.y.toFixed(2)}, ${it.position.z.toFixed(2)}) rotY(${(it.rotation.y*180/Math.PI).toFixed(0)}°) scale(${it.scale.x.toFixed(2)}) color ${it.color}`),
-      ``,
-      `MEDIA`,
-      `  Uploaded files: ${project.media.length}`,
-      `  Reconstruction: ${project.reconstruction.status} - ${project.reconstruction.message}`,
+      ...project.items.map((it, i) => `  ${i+1}. ${it.name} — pos(${it.position.x.toFixed(2)}, ${it.position.y.toFixed(2)}, ${it.position.z.toFixed(2)}) rotY(${(it.rotation.y*180/Math.PI).toFixed(0)}°) scale(${it.scale.x.toFixed(2)})`), '',
+      `MEDIA: ${project.media.length} file(s). Reconstruction: ${project.reconstruction.status}`,
     ];
     downloadText(lines.join('\n'), `${slugify(project.name)}-report.txt`, 'text/plain');
   }, [project]);
 
-  // Global pointer handling for reliable dragging
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       if (!dragging.current || !cameraRef.current || !canvasWrapRef.current) return;
@@ -93,26 +80,31 @@ export default function EditorPage() {
       raycaster.current.setFromCamera(pointer.current, cameraRef.current);
       const hit = new THREE.Vector3();
       if (raycaster.current.ray.intersectPlane(dragging.current.plane, hit)) {
-        const nx = snap(hit.x - dragging.current.offset.x, 0.05);
-        const nz = snap(hit.z - dragging.current.offset.z, 0.05);
-        moveItem(dragging.current.id, { x: nx, y: 0, z: nz });
+        moveItem(dragging.current.id, { x: snap(hit.x - dragging.current.offset.x, 0.05), y: 0, z: snap(hit.z - dragging.current.offset.z, 0.05) });
       }
     };
-    const onUp = () => { dragging.current = null; };
+    const onUp = () => {
+      if (dragging.current?.before) commitMove(dragging.current.before);
+      dragging.current = null;
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-  }, [moveItem]);
+    window.addEventListener('pointercancel', onUp);
+    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp); };
+  }, [moveItem, commitMove]);
+
+  const buzz = (ms=8) => { try { navigator.vibrate?.(ms); } catch {} };
 
   if (!project) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="panel p-10 text-center max-w-md">
+      <div className="h-full flex items-center justify-center p-6">
+        <div className="panel p-8 text-center max-w-md w-full">
+          <div className="w-14 h-14 rounded-2xl bg-[#f1e9dd] text-[var(--accent)] flex items-center justify-center mx-auto mb-4"><Box size={26} /></div>
           <h2 className="text-xl font-semibold mb-2">No project open</h2>
-          <p className="text-[var(--muted)] mb-5">Open a room from My Rooms or create a new one to start editing.</p>
-          <div className="flex gap-3 justify-center">
-            <button className="btn" onClick={() => setView('rooms')}>My Rooms</button>
-            <button className="btn btn-primary" onClick={() => useApp.getState().newProject('My Room')}>Create New Room</button>
+          <p className="text-[var(--muted)] mb-6">Open a saved room or create a new one to start designing.</p>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button className="btn justify-center" onClick={() => setView('rooms')}>My Projects</button>
+            <button className="btn btn-primary justify-center" onClick={() => useApp.getState().newProject('My Room')}>Create New Room</button>
           </div>
         </div>
       </div>
@@ -120,282 +112,118 @@ export default function EditorPage() {
   }
 
   const room = project.room;
+  const selected = project.items.find(i => i.id === selectedItemId);
 
   const startDrag = (id: string, point: THREE.Vector3) => {
     const it = project.items.find(i => i.id === id);
     if (!it) return;
-    dragging.current = { id, offset: new THREE.Vector3(point.x - it.position.x, 0, point.z - it.position.z), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0) };
+    buzz();
+    dragging.current = { id, offset: new THREE.Vector3(point.x - it.position.x, 0, point.z - it.position.z), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), before: JSON.parse(JSON.stringify(project)) };
   };
 
-  const commitName = async () => {
-    const v = nameDraft.trim();
-    if (v && v !== project.name) await renameProject(project.id, v);
-    setEditingName(false);
-  };
-
-  const handleSave = async () => {
-    await saveActive();
-    setNotice('Project saved locally.');
-    setTimeout(() => setNotice(null), 2000);
-  };
+  const handleSave = async () => { await saveActive(); setNotice('Project saved locally.'); buzz(14); };
+  const toolButtons: { id: Sheet; label: string; icon: any }[] = [
+    { id: 'furniture', label: 'Furniture', icon: Armchair },
+    { id: 'walls', label: 'Walls', icon: Paintbrush },
+    { id: 'floor', label: 'Floor', icon: Layers3 },
+    { id: 'lighting', label: 'Lighting', icon: Lightbulb },
+    { id: 'measure', label: 'Measure', icon: Ruler },
+  ];
 
   return (
-    <div className="h-full flex min-h-0">
-      <div className="w-72 shrink-0 border-r border-[var(--line)] bg-[var(--bg-2)] overflow-auto p-4 space-y-5">
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="font-semibold text-sm">Project</h3>
-            <button className="text-[var(--muted)] hover:text-[var(--text)]" onClick={() => { setEditingName(true); setNameDraft(project.name); }} title="Rename"><Pencil size={13} /></button>
-          </div>
-          {editingName ? (
-            <div className="flex gap-2 mb-3">
-              <input value={nameDraft} onChange={e => setNameDraft(e.target.value)} className="w-full" onKeyDown={e => { if (e.key === 'Enter') commitName(); if (e.key === 'Escape') setEditingName(false); }} autoFocus />
-              <button className="btn btn-sm btn-primary" onClick={commitName}>OK</button>
-            </div>
-          ) : (
-            <div className="text-sm font-medium mb-3 truncate" title={project.name}>{project.name}</div>
-          )}
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold text-sm">Room Dimensions</h3>
-            <span className="text-[10px] text-[var(--muted)]">meters</span>
-          </div>
-          <NumInput label="Width (X)" value={room.width} min={2} max={20} step={0.1} onChange={v => setRoom({ width: v })} />
-          <NumInput label="Length (Z)" value={room.length} min={2} max={20} step={0.1} onChange={v => setRoom({ length: v })} />
-          <NumInput label="Height (Y)" value={room.height} min={2.2} max={5} step={0.1} onChange={v => setRoom({ height: v })} />
-          <div className="text-xs text-[var(--muted)] mt-2 bg-[#151718] rounded p-2 border border-[var(--line)]">
-            Area: <span className="text-[var(--text)]">{(room.width * room.length).toFixed(2)} m²</span>
-            <span className="mx-2">|</span>
-            Volume: <span className="text-[var(--text)]">{(room.width * room.length * room.height).toFixed(2)} m³</span>
-          </div>
-        </div>
+    <div className="editor-layout">
+      <div className="editor-canvas-wrap" ref={canvasWrapRef}>
+        <Canvas shadows camera={{ position: [5, 5, 5], fov: 50 }} dpr={[1, 1.5]} gl={{ antialias: true, powerPreference: 'high-performance', alpha: false }}
+          onPointerMissed={() => { if (!dragging.current) selectItem(null); }} onCreated={({ camera }) => { cameraRef.current = camera; }}>
+          <color attach="background" args={[day ? '#e7e2da' : '#171a1e']} />
+          <ambientLight intensity={day ? 0.75 : 0.22} />
+          <directionalLight position={[6, 10, 6]} intensity={day ? 1.1 : 0.2} castShadow shadow-mapSize-width={1024} shadow-mapSize-height={1024} shadow-camera-far={30} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} />
+          {!day && <pointLight position={[0, room.height - 0.3, 0]} intensity={0.9} color="#ffdca8" distance={12} />}
+          {day && <hemisphereLight args={['#dbe9ff', '#8a7a6a', 0.3]} />}
 
-        <div className="border-t border-[var(--line)] pt-4">
-          <h3 className="font-semibold text-sm mb-3">View & Tools</h3>
-          <div className="grid grid-cols-2 gap-2">
-            <button className={`btn btn-sm justify-center ${mode === 'orbit' ? 'btn-primary' : ''}`} onClick={() => setMode('orbit')}><Move3D size={14} /> Orbit</button>
-            <button className={`btn btn-sm justify-center ${mode === 'first' ? 'btn-primary' : ''}`} onClick={() => setMode('first')}><Eye size={14} /> Walk</button>
-            <button className={`btn btn-sm justify-center ${showGrid ? 'border-[var(--accent)] text-[var(--accent)]' : ''}`} onClick={() => setShowGrid(v => !v)}><Grid3X3 size={14} /> Grid</button>
-            <button className={`btn btn-sm justify-center ${showMeasure ? 'border-[var(--accent)] text-[var(--accent)]' : ''}`} onClick={() => setShowMeasure(v => !v)}><Ruler size={14} /> Measure</button>
-            <button className={`btn btn-sm justify-center ${day ? 'border-[var(--accent)] text-[var(--accent)]' : ''}`} onClick={() => setDay(true)}><Sun size={14} /> Day</button>
-            <button className={`btn btn-sm justify-center ${!day ? 'border-[var(--accent)] text-[var(--accent)]' : ''}`} onClick={() => setDay(false)}><Moon size={14} /> Night</button>
-          </div>
-          {mode === 'first' && <p className="text-[11px] text-[var(--muted)] mt-2">Click and drag to look. Use W/A/S/D to move, Shift for faster movement.</p>}
-        </div>
-
-        <div className="border-t border-[var(--line)] pt-4">
-          <h3 className="font-semibold text-sm mb-3">Quick Add</h3>
-          <div className="grid grid-cols-2 gap-2">
-            {['sofa-3','bed-queen','dining-table','desk','wardrobe','floor-lamp','door','window'].map(id => (
-              <button key={id} className="btn btn-sm justify-center text-[11px]" onClick={() => addFurniture(id)}>{id.replace('-', ' ')}</button>
-            ))}
-          </div>
-          <button className="btn btn-sm w-full justify-center mt-2" onClick={() => setView('furniture')}>Open Full Library</button>
-        </div>
-
-        <div className="border-t border-[var(--line)] pt-4">
-          <h3 className="font-semibold text-sm mb-3">Export</h3>
-          <div className="flex flex-col gap-2">
-            <button className="btn btn-sm justify-center" onClick={onExportPng}><ImageDown size={14} /> Screenshot (PNG)</button>
-            <button className="btn btn-sm justify-center" onClick={onExportGlb}><Box size={14} /> Export GLB</button>
-            <button className="btn btn-sm justify-center" onClick={onExportJson}>Export JSON</button>
-            <button className="btn btn-sm justify-center" onClick={onExportReport}>Measurements Report</button>
-          </div>
-        </div>
-
-        <div className="border-t border-[var(--line)] pt-4">
-          <button className="btn btn-primary w-full justify-center" onClick={handleSave}><Save size={14} /> Save Project</button>
-        </div>
-      </div>
-
-      <div className="flex-1 min-w-0 min-h-0 relative" ref={canvasWrapRef}>
-        <Canvas shadows camera={{ position: [5, 5, 5], fov: 50 }} onPointerMissed={() => { if (!dragging.current) selectItem(null); }}
-          onCreated={({ camera }) => { cameraRef.current = camera; }}>
-          <color attach="background" args={[day ? '#1a1e22' : '#0d0f12']} />
-          <ambientLight intensity={day ? 0.55 : 0.18} />
-          <directionalLight position={[6, 10, 6]} intensity={day ? 1.2 : 0.25} castShadow shadow-mapSize-width={2048} shadow-mapSize-height={2048} shadow-camera-far={30} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} />
-          {!day && <pointLight position={[0, room.height - 0.3, 0]} intensity={0.8} color="#ffdca8" distance={12} />}
-          {day && <hemisphereLight args={['#dbe9ff', '#8a7a6a', 0.35]} />}
-
-          <Suspense fallback={<Html center><div style={{color:'#c2a46d', fontSize:13}}>Loading 3D...</div></Html>}>
+          <Suspense fallback={<Html center><div className="text-[var(--accent)] text-[13px]">Loading 3D…</div></Html>}>
             <group ref={sceneRef}>
-              <RoomShell room={room} showGrid={showGrid} />
+              <RoomShell room={room} showGrid={showGrid} showWalls={showWalls} />
               {project.items.map(item => (
-                <FurnitureMesh
-                  key={item.id}
-                  item={item}
-                  selected={item.id === selectedItemId}
-                  onSelect={selectItem}
-                  onDragStart={startDrag}
-                />
+                <FurnitureMesh key={item.id} item={item} selected={item.id === selectedItemId} onSelect={selectItem} onDragStart={startDrag} />
               ))}
-              {project.reconstruction.importedModelDataUrl && (
-                <ImportedModel url={project.reconstruction.importedModelDataUrl} />
-              )}
+              {project.reconstruction.importedModelDataUrl && <ImportedModel url={project.reconstruction.importedModelDataUrl} />}
             </group>
-
-            <ContactShadows position={[0, 0.01, 0]} opacity={0.35} scale={20} blur={2} far={4} />
-            <Environment preset={day ? 'apartment' : 'night'} />
+            <ContactShadows position={[0, 0.01, 0]} opacity={0.22} scale={16} blur={2} far={4} />
           </Suspense>
-
           <CameraController mode={mode} target={[0, room.height / 3, 0]} />
         </Canvas>
 
-        <div className="absolute top-4 left-4 flex gap-2 pointer-events-none">
-          <div className="bg-black/40 backdrop-blur border border-white/10 text-xs px-3 py-2 rounded-lg text-[#e6e2dc]">
-            {room.width.toFixed(1)}m × {room.length.toFixed(1)}m × {room.height.toFixed(1)}m
+        <div className="editor-top-actions">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="floating-pill">
+              <button className={`btn btn-sm ${mode==='orbit'?'active':''}`} onClick={() => setMode('orbit')} title="Orbit camera"><Move3D size={16} /> <span className="hidden sm:inline">Orbit</span></button>
+              <button className={`btn btn-sm ${mode==='first'?'active':''}`} onClick={() => setMode('first')} title="Walk inside"><Eye size={16} /> <span className="hidden sm:inline">Walk</span></button>
+            </div>
+            <div className="floating-pill">
+              <button className={`btn btn-sm ${showWalls?'active':''}`} onClick={() => { setShowWalls(v=>!v); buzz(); }} title="Show/hide walls"><Layers3 size={16} /></button>
+              <button className={`btn btn-sm ${showGrid?'active':''}`} onClick={() => setShowGrid(v=>!v)} title="Grid"><Grid3X3 size={16} /></button>
+              <button className={`btn btn-sm ${day?'active':''}`} onClick={() => setDay(true)} title="Day"><Sun size={16} /></button>
+              <button className={`btn btn-sm ${!day?'active':''}`} onClick={() => setDay(false)} title="Night"><Moon size={16} /></button>
+            </div>
           </div>
-          <div className="bg-black/40 backdrop-blur border border-white/10 text-xs px-3 py-2 rounded-lg text-[#cfcac2]">
-            {project.items.length} items
+          <div className="floating-pill">
+            <button className="btn btn-sm" disabled={!history.past.length} onClick={undo} title="Undo"><Undo2 size={16} /></button>
+            <button className="btn btn-sm" disabled={!history.future.length} onClick={redo} title="Redo"><Redo2 size={16} /></button>
+            <button className="btn btn-sm" onClick={() => setShowMeasure(v=>!v)} title="Measure"><Ruler size={16} /></button>
+            <button className="btn btn-sm" onClick={handleSave} title="Save"><Save size={16} /></button>
           </div>
-          {project.reconstruction.importedModelName && <div className="bg-black/40 backdrop-blur border border-white/10 text-xs px-3 py-2 rounded-lg text-[#bfe6cc]">Imported model</div>}
         </div>
+
+        <div className="absolute bottom-3 left-3 flex items-center gap-2 flex-wrap pointer-events-none">
+          <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#6b6258]">{room.width.toFixed(1)} × {room.length.toFixed(1)} × {room.height.toFixed(1)} m</div>
+          <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#6b6258]">{project.items.length} items</div>
+          {project.reconstruction.importedModelName && <div className="floating-pill !bg-[#fbf9f6]/92 text-[11px] px-3 py-2 text-[#496657]">Imported: {project.reconstruction.importedModelName}</div>}
+        </div>
+
         {showMeasure && (
-          <div className="absolute bottom-4 left-4 bg-black/55 backdrop-blur border border-white/10 text-xs px-4 py-3 rounded-lg text-[#e6e2dc] space-y-1 pointer-events-none">
+          <div className="floating-pill !bg-[#fbf9f6]/95 absolute bottom-14 left-3 z-10 text-[11px] leading-relaxed px-3 py-2 text-[#5f666d] max-w-[230px] flex-col items-start">
             <div className="font-semibold text-[var(--accent)] mb-1">Measurements</div>
-            <div>Width: {room.width.toFixed(2)} m ({Math.round(room.width * 100)} cm)</div>
-            <div>Length: {room.length.toFixed(2)} m ({Math.round(room.length * 100)} cm)</div>
-            <div>Height: {room.height.toFixed(2)} m ({Math.round(room.height * 100)} cm)</div>
-            <div>Floor area: {(room.width * room.length).toFixed(2)} m²</div>
-            <div>Wall perimeter: {((room.width + room.length) * 2).toFixed(2)} m</div>
+            <div>Width {room.width.toFixed(2)} m · Length {room.length.toFixed(2)} m</div>
+            <div>Height {room.height.toFixed(2)} m · Area {(room.width*room.length).toFixed(2)} m²</div>
+            {selected && <div className="mt-1 pt-1 border-t border-[var(--line)] w-full">Selected: {selected.name} at ({selected.position.x.toFixed(2)}, {selected.position.z.toFixed(2)})</div>}
           </div>
         )}
-        <div className="absolute top-4 right-4 bg-black/35 backdrop-blur border border-white/10 text-[11px] px-3 py-2 rounded-lg text-[#cfcac2] pointer-events-none max-w-[220px]">
-          {mode === 'orbit' ? 'Drag to rotate. Scroll to zoom. Click an item to select. Drag items on floor to move.' : 'Drag to look around. W/A/S/D to walk. Shift for faster movement.'}
+
+        <div className="absolute top-16 left-3 z-10 max-w-[210px] text-[10px] leading-relaxed text-[#6b6258] bg-[#fbf9f6]/80 border border-[var(--line)] rounded-xl px-3 py-2 pointer-events-none">
+          {mode==='orbit' ? 'One finger rotates · Two fingers zoom · Drag furniture to move.' : 'Drag to look · W/A/S/D to walk · Shift for faster.'}
+        </div>
+
+        {selected && <SelectionCard item={selected} onClose={() => selectItem(null)} />}
+      </div>
+
+      <div className="editor-bottom-bar">
+        <div className="tool-strip">
+          {toolButtons.map(t => {
+            const Icon = t.icon;
+            return <button key={t.id} className={`tool-btn ${sheet===t.id?'active':''}`} onClick={() => { setSheet(t.id); buzz(); }}><Icon size={19} /><span>{t.label}</span></button>;
+          })}
+          <button className={`tool-btn ${sheet==='export'?'active':''}`} onClick={() => setSheet('export')}><ImageDown size={19} /><span>Export</span></button>
+          <button className="tool-btn primary" onClick={() => setView('furniture')}><Plus size={19} /><span>Add More</span></button>
         </div>
       </div>
 
-      <Inspector />
-    </div>
-  );
-}
-
-function ImportedModel({ url }: { url: string }) {
-  const gltf = useGLTF(url);
-  return <primitive object={gltf.scene} position={[0, 0, 0]} />;
-}
-
-function NumInput({ label, value, min, max, step, onChange }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
-  return (
-    <div className="input-row">
-      <label>{label}</label>
-      <div className="flex gap-2 items-center">
-        <input type="range" min={min} max={max} step={step} value={value} onChange={e => onChange(parseFloat(e.target.value))} className="flex-1 accent-[var(--accent)]" />
-        <input type="number" min={min} max={max} step={step} value={value} onChange={e => { const n = parseFloat(e.target.value); if (!Number.isNaN(n)) onChange(clamp(n, min, max)); }} className="w-20" />
-      </div>
-    </div>
-  );
-}
-
-function Inspector() {
-  const { getActive, selectedItemId, updateItem, removeItem, duplicateItem, setRoom, applyStyle } = useApp();
-  const project = getActive();
-  if (!project) return null;
-  const item = project.items.find(i => i.id === selectedItemId);
-  const room = project.room;
-
-  return (
-    <div className="w-80 shrink-0 border-l border-[var(--line)] bg-[var(--bg-2)] overflow-auto p-4">
-      <h3 className="font-semibold text-sm mb-3">Properties</h3>
-
-      {!item ? (
-        <div className="space-y-5">
-          <div className="text-sm text-[var(--muted)] bg-[#151718] border border-[var(--line)] rounded-lg p-3">
-            Select a furniture item in the 3D view to edit its position, rotation, size, and color.
-          </div>
-
-          <div>
-            <span className="label">Wall Color</span>
-            <div className="flex flex-wrap gap-2 mb-2">
-              {['#f2efe9','#e6dfd4','#d7dbe0','#b7c6d6','#a9b8a3','#d8c7b8','#8e8f93','#5f6a72','#2f343a'].map(c => (
-                <button key={c} onClick={() => setRoom({ wallColor: c })} className={`w-7 h-7 rounded-full border-2 ${room.wallColor === c ? 'border-[var(--accent)]' : 'border-transparent'}`} style={{ background: c }} title={c} />
-              ))}
+      {sheet && (
+        <div className="sheet-overlay" onClick={(e)=>{ if(e.target===e.currentTarget) setSheet(null); }}>
+          <div className="sheet">
+            <div className="sheet-handle" />
+            <div className="sheet-header">
+              <div className="font-semibold">{sheet==='furniture'?'Furniture':sheet==='walls'?'Walls':sheet==='floor'?'Floor':sheet==='lighting'?'Lighting':sheet==='measure'?'Measure & Dimensions':sheet==='export'?'Export':'Tool'}</div>
+              <button className="btn btn-ghost btn-icon" onClick={()=>setSheet(null)}><X size={18} /></button>
             </div>
-            <input type="color" value={room.wallColor} onChange={e => setRoom({ wallColor: e.target.value })} className="w-full h-9 p-1" />
-          </div>
-
-          <div>
-            <span className="label">Floor Material</span>
-            <div className="space-y-2">
-              {([
-                {id:'oak',label:'Oak Wood',color:'#caa472'},
-                {id:'lightOak',label:'Light Oak',color:'#e2c89a'},
-                {id:'walnut',label:'Walnut',color:'#7a5a3a'},
-                {id:'tile',label:'Tile',color:'#d9d9d6'},
-                {id:'marble',label:'Marble',color:'#eceae6'},
-                {id:'carpet',label:'Carpet',color:'#9aa3ad'},
-                {id:'concrete',label:'Concrete',color:'#a8adb2'},
-              ] as const).map(f => (
-                <button key={f.id} onClick={() => setRoom({ floorType: f.id, floorColor: f.color })} className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg border text-sm ${room.floorType === f.id ? 'border-[var(--accent)] bg-[#2a2721]' : 'border-[var(--line)] bg-[#171a1c] hover:bg-[#202427]'}`}>
-                  <span className="w-5 h-5 rounded border border-white/10" style={{ background: f.color }} />
-                  <span>{f.label}</span>
-                </button>
-              ))}
+            <div className="sheet-body">
+              {sheet==='furniture' && <FurnitureSheet onAdd={(id)=>{ addFurniture(id); setSheet(null); setNotice('Item added to room.'); }} categories={ROOM_FILTERS} />}
+              {sheet==='walls' && <WallsSheet room={room} setRoom={setRoom} />}
+              {sheet==='floor' && <FloorSheet room={room} setRoom={setRoom} />}
+              {sheet==='lighting' && <LightingSheet day={day} setDay={setDay} style={project.style} applyStyle={(s)=>applyStyle(s)} />}
+              {sheet==='measure' && <MeasureSheet room={room} setRoom={setRoom} />}
+              {sheet==='export' && <ExportSheet png={onExportPng} glb={onExportGlb} json={onExportJson} report={onExportReport} />}
             </div>
-          </div>
-
-          <div>
-            <span className="label">Design Style</span>
-            <div className="space-y-2">
-              {(['original','modern','minimalist','industrial','luxury','scandinavian'] as const).map(s => (
-                <button key={s} onClick={() => applyStyle(s)} className={`w-full text-left px-3 py-2 rounded-lg border text-sm capitalize ${project.style === s ? 'border-[var(--accent)] bg-[#2a2721] text-[var(--accent)]' : 'border-[var(--line)] bg-[#171a1c] hover:bg-[#202427]'}`}>
-                  {s}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-[var(--muted)] mt-2">Applying a style updates room materials and furniture colors.</p>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="bg-[#151718] border border-[var(--line)] rounded-lg p-3">
-            <div className="font-medium">{item.name}</div>
-            <div className="text-xs text-[var(--muted)] mt-1 capitalize">{item.category.replace('_',' ')} · {item.material}</div>
-          </div>
-
-          <div>
-            <span className="label">Position (m)</span>
-            <XYZ values={[item.position.x, item.position.y, item.position.z]} step={0.05} onChange={(v) => updateItem(item.id, { position: { x: v[0], y: v[1], z: v[2] } })} />
-          </div>
-          <div>
-            <span className="label">Rotation (degrees)</span>
-            <div className="input-row">
-              <label>Y Rotation</label>
-              <div className="flex gap-2 items-center">
-                <input type="range" min={-180} max={180} step={1} value={Math.round(item.rotation.y * 180 / Math.PI)} onChange={e => updateItem(item.id, { rotation: { ...item.rotation, y: parseFloat(e.target.value) * Math.PI / 180 } })} className="flex-1 accent-[var(--accent)]" />
-                <input type="number" value={Math.round(item.rotation.y * 180 / Math.PI)} onChange={e => updateItem(item.id, { rotation: { ...item.rotation, y: (parseFloat(e.target.value)||0) * Math.PI / 180 } })} className="w-20" />
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <button className="btn btn-sm flex-1 justify-center" onClick={() => updateItem(item.id, { rotation: { ...item.rotation, y: item.rotation.y - Math.PI/2 } })}>-90°</button>
-              <button className="btn btn-sm flex-1 justify-center" onClick={() => updateItem(item.id, { rotation: { ...item.rotation, y: item.rotation.y + Math.PI/2 } })}>+90°</button>
-            </div>
-          </div>
-          <div>
-            <span className="label">Size (scale)</span>
-            <div className="input-row">
-              <label>Uniform Scale</label>
-              <div className="flex gap-2 items-center">
-                <input type="range" min={0.3} max={2.5} step={0.05} value={item.scale.x} onChange={e => { const s = parseFloat(e.target.value); updateItem(item.id, { scale: { x: s, y: s, z: s } }); }} className="flex-1 accent-[var(--accent)]" />
-                <input type="number" min={0.3} max={2.5} step={0.05} value={item.scale.x} onChange={e => { const s = clamp(parseFloat(e.target.value)||1,0.3,2.5); updateItem(item.id, { scale: { x: s, y: s, z: s } }); }} className="w-20" />
-              </div>
-            </div>
-          </div>
-          <div>
-            <span className="label">Color</span>
-            <div className="flex gap-2 items-center">
-              <input type="color" value={item.color} onChange={e => updateItem(item.id, { color: e.target.value })} className="w-12 h-10 p-1" />
-              <input type="text" value={item.color} onChange={e => updateItem(item.id, { color: e.target.value })} className="flex-1" />
-            </div>
-            <div className="flex flex-wrap gap-2 mt-2">
-              {['#d8d2c8','#7c8a9a','#caa57a','#6b5a4a','#4f8a57','#2f343a','#b07a4a','#e6e0d8'].map(c => (
-                <button key={c} onClick={() => updateItem(item.id, { color: c })} className="w-6 h-6 rounded-full border border-white/10" style={{ background: c }} />
-              ))}
-            </div>
-          </div>
-
-          <div className="flex gap-2 pt-2 border-t border-[var(--line)]">
-            <button className="btn btn-sm flex-1 justify-center" onClick={() => duplicateItem(item.id)}>Duplicate</button>
-            <button className="btn btn-sm btn-danger flex-1 justify-center" onClick={() => removeItem(item.id)}>Delete</button>
           </div>
         </div>
       )}
@@ -403,16 +231,119 @@ function Inspector() {
   );
 }
 
-function XYZ({ values, onChange, step }: { values: [number, number, number]; onChange: (v: [number, number, number]) => void; step: number }) {
-  const labels = ['X', 'Y', 'Z'];
+function ImportedModel({ url }: { url: string }) { const gltf = useGLTF(url); return <primitive object={gltf.scene} position={[0,0,0]} />; }
+
+function SelectionCard({ item, onClose }: { item: any; onClose: ()=>void }) {
+  const { updateItem, removeItem, duplicateItem } = useApp();
+  const rot = Math.round(item.rotation.y * 180 / Math.PI);
   return (
-    <div className="grid grid-cols-3 gap-2">
-      {labels.map((l, i) => (
-        <label key={l} className="block">
-          <span className="text-[10px] text-[var(--muted)]">{l}</span>
-          <input type="number" step={step} value={Number(values[i].toFixed(3))} onChange={e => { const n = parseFloat(e.target.value); if (!Number.isNaN(n)) { const next = [...values] as [number,number,number]; next[i] = n; onChange(next); } }} className="w-full mt-1" />
-        </label>
-      ))}
+    <div className="selection-card">
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="min-w-0"><div className="font-semibold text-[14px] truncate">{item.name}</div><div className="text-[11px] text-[var(--muted)] capitalize">{item.category.replace('_',' ')} · {item.material}</div></div>
+        <button className="btn btn-ghost btn-icon" onClick={onClose}><X size={17} /></button>
+      </div>
+      <div className="grid grid-cols-2 gap-3 text-[11px] mb-3">
+        <div><span className="text-[var(--muted)]">Position</span><div className="font-medium">{item.position.x.toFixed(2)}, {item.position.z.toFixed(2)} m</div></div>
+        <div><span className="text-[var(--muted)]">Rotation</span><div className="font-medium">{rot}°</div></div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 mb-3">
+        <button className="btn btn-sm justify-center" onClick={() => updateItem(item.id, { rotation: { ...item.rotation, y: item.rotation.y - Math.PI/12 } })}><RotateCw size={14} className="rotate-180" /> -15°</button>
+        <button className="btn btn-sm justify-center" onClick={() => updateItem(item.id, { rotation: { ...item.rotation, y: item.rotation.y + Math.PI/12 } })}><RotateCw size={14} /> +15°</button>
+      </div>
+      <div className="mb-3">
+        <div className="flex justify-between text-[11px] text-[var(--muted)] mb-1"><span>Size</span><span>{item.scale.x.toFixed(2)}×</span></div>
+        <input type="range" min={0.3} max={2.5} step={0.05} value={item.scale.x} onChange={e=>{ const s=parseFloat(e.target.value); updateItem(item.id,{scale:{x:s,y:s,z:s}}); }} />
+      </div>
+      <div className="flex gap-2">
+        <button className="btn btn-sm flex-1 justify-center" onClick={()=>duplicateItem(item.id)}><Copy size={14} /> Duplicate</button>
+        <button className="btn btn-sm btn-danger flex-1 justify-center" onClick={()=>{ removeItem(item.id); onClose(); }}><Trash2 size={14} /> Delete</button>
+      </div>
+    </div>
+  );
+}
+
+function FurnitureSheet({ onAdd, categories }: { onAdd:(id:string)=>void; categories:any[] }) {
+  const [roomFilter, setRoomFilter] = useState('all');
+  const [q, setQ] = useState('');
+  const items = CATALOG.filter((i)=>matchesRoomFilter(i, roomFilter)&&(q.trim()===''||(i.name+' '+i.tags.join(' ')).toLowerCase().includes(q.toLowerCase())));
+  return (
+    <div>
+      <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search furniture…" className="mb-3" />
+      <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-2 mb-3">
+        {categories.map(c=><button key={c.id} className={`btn btn-sm ${roomFilter===c.id?'btn-primary':''}`} onClick={()=>setRoomFilter(c.id)}>{c.label}</button>)}
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {items.map((i:any)=>(
+          <button key={i.id} onClick={()=>onAdd(i.id)} className="panel-soft p-3 text-left active:scale-[0.98] transition-transform">
+            <div className="h-16 rounded-xl bg-[#efe9e1] mb-2 flex items-center justify-center text-[11px] text-[#8a7a66]" style={{color:i.defaultColor}}><Armchair size={24} /></div>
+            <div className="text-[12px] font-semibold truncate">{i.name}</div>
+            <div className="text-[10px] text-[var(--muted)]">{i.defaultSize.x.toFixed(1)}×{i.defaultSize.z.toFixed(1)}m</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WallsSheet({ room, setRoom }: { room:any; setRoom:(p:any)=>void }) {
+  return (
+    <div className="space-y-5">
+      <div><span className="label">Wall Color</span><div className="flex flex-wrap gap-2">{WALL_COLORS.map(c=><button key={c} onClick={()=>setRoom({wallColor:c})} className={`w-9 h-9 rounded-full border-2 ${room.wallColor===c?'border-[var(--accent)]':'border-transparent'}`} style={{background:c}} />)}</div></div>
+      <div><span className="label">Custom color</span><input type="color" value={room.wallColor} onChange={e=>setRoom({wallColor:e.target.value})} className="h-11 p-1" /></div>
+      <div><span className="label">Wall Finish</span><div className="seg">{['paint','plaster','brick'].map(f=><button key={f} className={room.wallFinish===f?'active':''} onClick={()=>setRoom({wallFinish:f as any})}>{f}</button>)}</div></div>
+      <div><span className="label">Ceiling Color</span><input type="color" value={room.ceilingColor} onChange={e=>setRoom({ceilingColor:e.target.value})} className="h-11 p-1" /></div>
+    </div>
+  );
+}
+
+function FloorSheet({ room, setRoom }: { room:any; setRoom:(p:any)=>void }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      {FLOOR_OPTIONS.map(f=><button key={f.id} onClick={()=>setRoom({floorType:f.id,floorColor:f.color})} className={`panel-soft p-3 flex items-center gap-3 text-left ${room.floorType===f.id?'border-[var(--accent)]':''}`}><span className="w-8 h-8 rounded-lg border border-[var(--line)]" style={{background:f.color}} /><span className="text-[13px] font-medium">{f.label}</span></button>)}
+    </div>
+  );
+}
+
+function LightingSheet({ day, setDay, style, applyStyle }: { day:boolean; setDay:(v:boolean)=>void; style:DesignStyle; applyStyle:(s:DesignStyle)=>void }) {
+  return (
+    <div className="space-y-6">
+      <div><span className="label">Time of Day</span><div className="seg"><button className={day?'active':''} onClick={()=>setDay(true)}><Sun size={15} className="inline mr-1" /> Day</button><button className={!day?'active':''} onClick={()=>setDay(false)}><Moon size={15} className="inline mr-1" /> Night</button></div></div>
+      <div>
+        <span className="label">Design Style</span>
+        <div className="grid grid-cols-2 gap-2">
+          {(Object.keys(STYLE_PRESETS) as DesignStyle[]).map(s=><button key={s} onClick={()=>applyStyle(s)} className={`btn btn-sm justify-center capitalize ${style===s?'btn-primary':''}`}>{s}</button>)}
+        </div>
+        <p className="text-[11px] text-[var(--muted)] mt-2">Styles update wall/floor materials and furniture tones. Your original layout is preserved.</p>
+      </div>
+    </div>
+  );
+}
+
+function MeasureSheet({ room, setRoom }: { room:any; setRoom:(p:any)=>void }) {
+  const fields: {key:string; label:string; min:number; max:number}[] = [
+    {key:'width',label:'Width (m)',min:2,max:20}, {key:'length',label:'Length (m)',min:2,max:20}, {key:'height',label:'Height (m)',min:2.2,max:5},
+  ];
+  return (
+    <div>
+      <div className="grid grid-cols-3 gap-3 mb-5">
+        <div className="stat"><div className="k">Area</div><div className="v">{(room.width*room.length).toFixed(1)} m²</div></div>
+        <div className="stat"><div className="k">Volume</div><div className="v">{(room.width*room.length*room.height).toFixed(1)} m³</div></div>
+        <div className="stat"><div className="k">Perimeter</div><div className="v">{((room.width+room.length)*2).toFixed(1)} m</div></div>
+      </div>
+      <div className="space-y-4">
+        {fields.map(f=><label key={f.key} className="block"><span className="label">{f.label}</span><div className="flex items-center gap-3"><input type="range" min={f.min} max={f.max} step={0.1} value={room[f.key]} onChange={e=>setRoom({[f.key]:parseFloat(e.target.value)})} /><input type="number" min={f.min} max={f.max} step={0.1} value={room[f.key]} onChange={e=>setRoom({[f.key]:clamp(parseFloat(e.target.value)||f.min,f.min,f.max)})} className="w-24" /></div></label>)}
+      </div>
+    </div>
+  );
+}
+
+function ExportSheet({ png, glb, json, report }: { png:()=>void; glb:()=>void; json:()=>void; report:()=>void }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <button className="btn justify-center" onClick={png}><ImageDown size={16}/> Screenshot (PNG)</button>
+      <button className="btn justify-center" onClick={glb}><Box size={16}/> 3D Model (GLB)</button>
+      <button className="btn justify-center" onClick={json}>Project JSON</button>
+      <button className="btn justify-center" onClick={report}><Ruler size={16}/> Measurements Report</button>
     </div>
   );
 }
