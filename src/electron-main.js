@@ -1,22 +1,18 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
-const path = require('path');
-const fs = require('fs');
+import { app, BrowserWindow, ipcMain } from 'electron';
+import path from 'path';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling the PWA
 // https://github.com/nodejs/node/issues/353218
-if (require('electron-squirrel-startup')) {
-  app.quit();
+if (import.meta.webpackHot) {
+  // Squirrel migration check handled by electron-builder
 }
-
-// Set up secure contextBridge for renderer preload
-// Will be used in the preload script to expose selective APIs
 
 // Initialize app configuration
 const createWindow = () => {
   // Determine the correct renderer path based on environment
-  const isDev = process.env.NODE_ENV !== 'production';
+  const isDev = import.meta.env.DEV;
   const htmlPath = isDev
-    ? 'index.html'
+    ? path.join import.meta.dirname, 'index.html')
     : path.join(app.getAppPath(), 'dist', 'index.html');
 
   // Create the browser window.
@@ -25,7 +21,7 @@ const createWindow = () => {
     height: 900,
     webPreferences: {
       // Preload script for selective Node.js API access
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(import.meta.dirname, 'preload.js'),
       // Enable Node.js integration in the renderer (with contextIsolation)
       contextIsolation: true,
       // Disable nodeIntegration for security
@@ -35,7 +31,7 @@ const createWindow = () => {
     menuBarVisible: false,
     // Set the application ID for Windows
     title: 'ROOMIX 3D',
-    icon: path.join(__dirname, 'public', 'icon.svg'),
+    icon: path.join(import.meta.dirname, 'public', 'icon.svg'),
   });
 
   // Load the index.html of the app.
@@ -79,7 +75,7 @@ ipcMain.handle('get-system-info', () => {
 
 // Folder selection dialog
 ipcMain.handle('select-folder', async () => {
-  const { dialog } = require('electron');
+  const { dialog } = await import('electron');
   const result = await dialog.showOpenDialog({
     properties: ['openDirectory'],
   });
@@ -88,7 +84,7 @@ ipcMain.handle('select-folder', async () => {
 
 // File save dialog
 ipcMain.handle('save-file', async () => {
-  const { dialog, fs } = require('electron');
+  const { dialog, fs } = await import('electron');
   const result = await dialog.showSaveDialog({
     defaultPath: 'roomix-scanned-room',
     filters: [
@@ -101,4 +97,4 @@ ipcMain.handle('save-file', async () => {
 });
 
 // Export for potential renderer usage (via contextBridge only)
-module.exports = { app, BrowserWindow, ipcMain };
+export const electronAPI = { app, BrowserWindow, ipcMain };

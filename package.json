@@ -2,6 +2,7 @@
   "name": "roomix-3d",
   "private": true,
   "version": "0.0.0",
+  "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -18,7 +19,6 @@
     "@tailwindcss/vite": "^4.3.5",
     "@types/three": "^0.187.0",
     "@types/uuid": "^10.0.0",
-    "electron": "^30.0.0",
     "idb": "^8.0.4",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.92.0",

@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 // Expose protected methods that allow the renderer to use
 // Node.js APIs with proper context isolation
-contextBridge.exposeInMainWorld('electron, {
+contextBridge.exposeInMainWorld('electron', {
   // Secure API: get system info
   getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
 
