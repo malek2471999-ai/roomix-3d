@@ -8,7 +8,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "electron:dev": "wait-on http://localhost:5174 && electron src/electron-main.js",
-    "electron:build": "npm run build && node scripts/copy-electron.cjs && electron-builder build --win"
+    "electron:build": "npm run build && node scripts/copy-electron.cjs && electron-builder build --win --publish never"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
