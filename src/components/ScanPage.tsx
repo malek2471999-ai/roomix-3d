@@ -1,4 +1,4 @@
-﻿import { useRef, useState } from 'react';
+﻿import { useRef, useState, useEffect } from 'react';
 import { Upload, Image as ImageIcon, Video, Camera, Trash2, CheckCircle2, Box, Loader2, Info, FileBox, Lightbulb } from 'lucide-react';
 import { useApp } from '../store/useApp';
 import { formatBytes, isImageFile, isVideoFile, readFileAsDataUrl } from '../utils';
@@ -17,6 +17,21 @@ export default function ScanPage() {
   const [manualH, setManualH] = useState(project?.room.height ?? 2.7);
 
   const ensureProject = async () => ensureActiveProject('Scanned Room');
+
+  // Generate unique session ID for phone connection
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [isConnecting, setIsConnecting] = useState(false);
+
+  useEffect(() => {
+    // Generate session ID when a project is active
+    const generateId = () => crypto.randomUUID().slice(0, 8).toUpperCase();
+    if (project) {
+      setSessionId(generateId());
+    }
+  }, [project]);
+
+  // URL for phone to open same session
+  const sessionUrl = sessionId ? `${window.location.origin}/session/${sessionId}` : null;
 
   const handleFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -154,6 +169,49 @@ export default function ScanPage() {
           </div>
           {uploadMsg && <div className="text-sm rounded-xl px-3 py-2 mb-3 bg-[#f7f2e9] border border-[#e6d9c5] text-[#7a6548]">{uploadMsg}</div>}
           {busy && <div className="text-sm text-[var(--muted)] flex items-center gap-2 mb-3"><Loader2 size={16} className="animate-spin" /> Processing…</div>}
+
+          {/* Phone Connection Section */}
+          {sessionId && !isConnecting && (
+            <div className="mt-4 panel p-5">
+              <h2 className="font-semibold flex items-center gap-2 mb-1"><Share size={18} className="text-[var(--accent)]" /> Connect Phone</h2>
+              <p className="text-sm text-[var(--muted)] mb-4">
+                Display this session ID on your phone, or scan the code below to open the same project.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-3 items-center">
+                <span className="text-sm font-medium text-[var(--ink)]">Session ID:</span>
+                <input
+                  type="text"
+                  value={sessionId}
+                  readOnly
+                  className="flex-1 rounded-xl px-4 py-2 border border-[var(--line)] font-mono focus:ring-2 focus:ring-[var(--accent)] focus:border-transparent"
+                  title="Copy and share with phone"
+                />
+                <button
+                  onClick={() => navigator.clipboard?.writeText(sessionId)}
+                  className="btn btn-soft text-sm px-4"
+                  title="Copy to clipboard"
+                >
+                  Copy
+                </button>
+              </div>
+              {sessionUrl && (
+                <div className="mt-3">
+                  <div className="text-xs text-[var(--muted)]">Open on phone:</div>
+                  <a
+                    href={sessionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm text-[var(--accent)] underline underline-offset-2 cursor-pointer"
+                  >
+                    roomix.ai/session/{sessionId}
+                  </a>
+                  <p className="text-[10px] text-[var(--muted)] mt-1">
+                    Both devices must be on the same Wi-Fi network for project sync.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mt-4">
             <div className="label">Uploaded Media ({p?.media.length || 0})</div>
