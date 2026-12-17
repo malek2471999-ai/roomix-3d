@@ -1,19 +1,18 @@
 // Preload script for Electron
 // This script is evaluated before the renderer DOM is created.
-// It allows us to use Node.js APIs securely in the renderer process.
+// It uses contextBridge to selectively expose Node.js APIs to the renderer.
 
-window.addEventListener('DOMContentLoaded', () => {
-  const replace = (selector) => {
-    let element = document.querySelector(selector);
-    if (element) {
-      element.innerText = window.ipcRenderer.sendSync(selector);
-    }
-  };
+import { contextBridge, ipcRenderer } from 'electron';
 
-  // Expose protected methods that allow the renderer to use
-  // Node.js APIs, but only call approved functions
-  window.ipcRenderer = require('electron').ipcRenderer;
+// Expose protected methods that allow the renderer to use
+// Node.js APIs with proper context isolation
+contextBridge.exposeInMainWorld('electron, {
+  // Secure API: get system info
+  getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
 
-  // Example: allow reading a file (would need proper security review)
-  // window.readFile = (path) => window.ipcRenderer.sendSync('read-file', path);
+  // Secure API: select folder
+  selectFolder: () => ipcRenderer.invoke('select-folder'),
+
+  // Secure API: save file
+  saveFile: () => ipcRenderer.invoke('save-file'),
 });

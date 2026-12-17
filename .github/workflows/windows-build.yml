@@ -35,11 +35,12 @@ jobs:
         run: npm run electron:build
 
       - name: Publish installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/ROOMIX 3D Setup.exe
             dist/ROOMIX 3D Setup.exe.blockmap
-          name: ROOMIX 3D ${{ github.event.release.tag_name || 'Windows Installer' }}
+          name: ROOMIX 3D ${{ github.ref_name }}
           overwrite: true
           draft: false
