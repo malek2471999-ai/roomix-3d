@@ -23,15 +23,12 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '20.19.0'
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Vite app
-        run: npm run build
-
-      - name: Install Electron and build Windows installer
+      - name: Build React app and Windows installer
         run: npm run electron:build
 
       - name: Publish installer to GitHub Release
@@ -39,8 +36,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/ROOMIX 3D Setup.exe
-            dist/ROOMIX 3D Setup.exe.blockmap
+            release/ROOMIX 3D Setup.exe
+            release/ROOMIX 3D Setup.exe.blockmap
+          fail_on_unmatched_files: true
           name: ROOMIX 3D ${{ github.ref_name }}
           overwrite: true
           draft: false

@@ -6,6 +6,7 @@ import ScanPage from './components/ScanPage';
 import EditorPage from './components/EditorPage';
 import FurniturePage from './components/FurniturePage';
 import SettingsPage from './components/SettingsPage';
+import DesktopShell from './components/DesktopShell';
 import { Boxes, Home, FolderOpen, ScanLine, PencilRuler, Armchair, X, CheckCircle2, AlertCircle, Sparkles, ArrowRight } from 'lucide-react';
 import type { ViewMode } from './types';
 
@@ -23,11 +24,27 @@ const onboardingSteps = [
   { icon: Sparkles, title: 'Refine and export', body: 'Change materials, lighting, and styles. Export PNG, GLB, JSON, or a report.' },
 ];
 
+function useDesktopMode() {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean((window as any).electron) || window.innerWidth >= 980;
+  });
+
+  useEffect(() => {
+    const update = () => setIsDesktop(Boolean((window as any).electron) || window.innerWidth >= 980);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
+  return isDesktop;
+}
+
 export default function App() {
   const { view, refreshProjects, error, notice, setError, setNotice, loading, getActive, activeProjectId, setView, saveActive, restoreLastProject, onboarded, setOnboarded } = useApp();
   const [confirm, setConfirm] = useState<{message:string; onYes:()=>void} | null>(null);
   const [showOnboard, setShowOnboard] = useState(!onboarded);
   const [onboardStep, setOnboardStep] = useState(0);
+  const isDesktop = useDesktopMode();
 
   useEffect(() => { refreshProjects().then(()=>restoreLastProject()); }, [refreshProjects, restoreLastProject]);
   useEffect(() => { if (!onboarded) setShowOnboard(true); }, [onboarded]);
@@ -46,7 +63,21 @@ export default function App() {
 
   const finishOnboard = () => { setOnboarded(); setShowOnboard(false); };
 
-  return (
+  const pages = (
+    <>
+      {loading && <div className="px-4 py-2 text-xs text-[var(--muted)] border-b border-[var(--line)] bg-[var(--bg-2)]">Loading…</div>}
+      <div className="flex-1 min-h-0 overflow-hidden">
+        {view === 'dashboard' && <Dashboard />}
+        {view === 'rooms' && <RoomsPage />}
+        {view === 'scan' && <ScanPage />}
+        {view === 'editor' && <EditorPage />}
+        {view === 'furniture' && <FurniturePage />}
+        {view === 'settings' && <SettingsPage />}
+      </div>
+    </>
+  );
+
+  const mobileShell = (
     <div className="app-shell">
       <header className="mobile-topbar">
         <button className="flex items-center gap-2.5 min-w-0" onClick={() => setView('dashboard')} aria-label="Go home">
@@ -89,17 +120,7 @@ export default function App() {
           <div className="p-5 border-t border-[var(--line)] text-[11px] text-[var(--muted)] leading-relaxed"><div className="font-semibold text-[var(--text)] mb-1">Local-first</div>Projects and media are saved on this device.</div>
         </aside>
 
-        <main className="app-main">
-          {loading && <div className="px-4 py-2 text-xs text-[var(--muted)] border-b border-[var(--line)] bg-[var(--bg-2)]">Loading…</div>}
-          <div className="flex-1 min-h-0 overflow-hidden">
-            {view === 'dashboard' && <Dashboard />}
-            {view === 'rooms' && <RoomsPage />}
-            {view === 'scan' && <ScanPage />}
-            {view === 'editor' && <EditorPage />}
-            {view === 'furniture' && <FurniturePage />}
-            {view === 'settings' && <SettingsPage />}
-          </div>
-        </main>
+        <main className="app-main">{pages}</main>
       </div>
 
       <nav className="mobile-nav" aria-label="Main navigation">
@@ -109,6 +130,12 @@ export default function App() {
           return <button key={item.id} onClick={() => go(item.id)} className={`mobile-nav-item ${activeNav?'active':''}`}><Icon/><span>{item.label}</span></button>;
         })}
       </nav>
+    </div>
+  );
+
+  return (
+    <>
+      {isDesktop ? <DesktopShell>{pages}</DesktopShell> : mobileShell}
 
       <div className="toast-wrap">
         {error && <div className="toast error"><AlertCircle size={18} className="shrink-0 mt-0.5"/><div className="flex-1 text-sm">{error}</div><button onClick={()=>setError(null)} className="p-1 text-[#a44d43]"><X size={16}/></button></div>}
@@ -153,7 +180,7 @@ export default function App() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

@@ -8,15 +8,15 @@ import FurnitureMesh from './editor/FurnitureMesh';
 import { CameraController } from './editor/CameraController';
 import { Eye, Move3D, Grid3X3, Sun, Moon, ImageDown, Box, Ruler, Save, Armchair, Paintbrush, Lightbulb, Layers3, Undo2, Redo2, X, Plus, RotateCw, Trash2, Copy } from 'lucide-react';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import { downloadBlob, downloadText, slugify, snap, clamp } from '../utils';
+import { downloadBlob, downloadText, slugify, snap, clamp, newItemId, clampItemToRoom } from '../utils';
 import { CATALOG, ROOM_FILTERS, matchesRoomFilter, FLOOR_OPTIONS, WALL_COLORS, STYLE_PRESETS } from '../data/catalog';
-import type { DesignStyle } from '../types';
+import type { DesignStyle, FurnitureItem, EstimatedRoomGeometry } from '../types';
 
 type Sheet = 'furniture' | 'walls' | 'floor' | 'lighting' | 'measure' | 'export' | 'view' | null;
 
 export default function EditorPage() {
   const store = useApp();
-  const { getActive, selectedItemId, selectItem, moveItem, commitMove, setRoom, addFurniture, saveActive, setView, setNotice, undo, redo, applyStyle, history } = store;
+  const { getActive, selectedItemId, selectItem, moveItem, commitMove, setRoom, addFurniture, saveActive, setView, setNotice, undo, redo, applyStyle, history, updateActive } = store;
   const project = getActive();
   const [mode, setMode] = useState<'orbit' | 'first'>('orbit');
   const [showGrid, setShowGrid] = useState(true);
@@ -104,14 +104,9 @@ export default function EditorPage() {
     // Apply reconstructed geometry if available and not verified
     if (recon.geometry && !recon.geometry.verified) {
       const g = recon.geometry;
-      const roomPatch = {
-        width: g.width > 0 ? g.width : undefined,
-        length: g.length > 0 ? g.length : undefined, 
-        height: g.height > 0 ? g.height : undefined,
-      };
       // Only apply if we have reasonable values
       if (g.width > 0 && g.length > 0 && g.height > 0) {
-        get().setRoom(roomPatch);
+        setRoom({ width: g.width, length: g.length, height: g.height });
         updated = true;
       }
     }
@@ -123,7 +118,7 @@ export default function EditorPage() {
     }
     
     // Apply detected furniture if reliable
-    if (recon.furniture && recon.furniture.length > 0 && recon.geometry?.confidence > 0.5) {
+    if (recon.furniture && recon.furniture.length > 0 && (recon.geometry?.confidence ?? 0) > 0.5) {
       // Furniture detected with reasonable confidence - add to scene
       const existingIds = new Set(project.items.map(i => i.id));
       for (const fu of recon.furniture) {
@@ -142,7 +137,7 @@ export default function EditorPage() {
               material: cat.material,
             };
             const clamped = clampItemToRoom(item, project.room);
-            get().updateActive(proj => ({ ...proj, items: [...proj.items, clamped] }));
+            updateActive(proj => ({ ...proj, items: [...proj.items, clamped] }));
           }
         }
       }
@@ -154,63 +149,6 @@ export default function EditorPage() {
     }
   }, [project?.id, project?.reconstruction]);
 
-  const onExportPng = useCallback(() => {
-    const canvas = canvasWrapRef.current?.querySelector('canvas');
-    if (!canvas) return;
-    canvas.toBlob((blob) => { if (blob) downloadBlob(blob, `${slugify(project?.name || 'roomix')}.png`); }, 'image/png');
-  }, [project?.name]);
-
-  const onExportGlb = useCallback(() => {
-    if (!sceneRef.current) return;
-    new GLTFExporter().parse(sceneRef.current,
-      (result) => downloadBlob(new Blob([result as ArrayBuffer], { type: 'model/gltf-binary' }), `${slugify(project?.name || 'roomix')}.glb`),
-      () => setNotice('GLB export failed.'),
-      { binary: true });
-  }, [project?.name, setNotice]);
-
-  const onExportJson = useCallback(() => { if (project) downloadText(JSON.stringify(project, null, 2), `${slugify(project.name)}.json`); }, [project]);
-  const onExportReport = useCallback(() => {
-    if (!project) return;
-    const r = project.room;
-    const lines = [
-      'ROOMIX 3D — Room Measurements Report',
-      `Project: ${project.name}`, `Date: ${new Date().toLocaleString()}`, '',
-      'ROOM DIMENSIONS',
-      `  Width: ${r.width.toFixed(2)} m (${(r.width*100).toFixed(0)} cm)`,
-      `  Length: ${r.length.toFixed(2)} m (${(r.length*100).toFixed(0)} cm)`,
-      `  Height: ${r.height.toFixed(2)} m (${(r.height*100).toFixed(0)} cm)`,
-      `  Floor area: ${(r.width*r.length).toFixed(2)} m²`,
-      `  Volume: ${(r.width*r.length*r.height).toFixed(2)} m³`, '',
-      `FURNITURE (${project.items.length} items)`,
-      ...project.items.map((it, i) => `  ${i+1}. ${it.name} — pos(${it.position.x.toFixed(2)}, ${it.position.y.toFixed(2)}, ${it.position.z.toFixed(2)}) rotY(${(it.rotation.y*180/Math.PI).toFixed(0)}°) scale(${it.scale.x.toFixed(2)})`), '',
-      `MEDIA: ${project.media.length} file(s). Reconstruction: ${project.reconstruction.status}`,
-    ];
-    downloadText(lines.join('\n'), `${slugify(project.name)}-report.txt`, 'text/plain');
-  }, [project]);
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (!dragging.current || !cameraRef.current || !canvasWrapRef.current) return;
-      const rect = canvasWrapRef.current.getBoundingClientRect();
-      pointer.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.current.setFromCamera(pointer.current, cameraRef.current);
-      const hit = new THREE.Vector3();
-      if (raycaster.current.ray.intersectPlane(dragging.current.plane, hit)) {
-        moveItem(dragging.current.id, { x: snap(hit.x - dragging.current.offset.x, 0.05), y: 0, z: snap(hit.z - dragging.current.offset.z, 0.05) });
-      }
-    };
-    const onUp = () => {
-      if (dragging.current?.before) commitMove(dragging.current.before);
-      dragging.current = null;
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp); };
-  }, [moveItem, commitMove]);
-
-  const buzz = (ms=8) => { try { navigator.vibrate?.(ms); } catch {} };
 
   if (!project) {
     return (
@@ -290,7 +228,7 @@ export default function EditorPage() {
           <div className="floating-pill">
             <button className="btn btn-sm" disabled={!history.past.length} onClick={undo} title="Undo"><Undo2 size={16} /></button>
             <button className="btn btn-sm" disabled={!history.future.length} onClick={redo} title="Redo"><Redo2 size={16} /></button>
-            <button className="btn btn-sm" onClick={() => { setShowMeasure(v=>!v)} title="Measure"><Ruler size={16} /></button>
+            <button className="btn btn-sm" onClick={() => { setShowMeasure(v => !v); }} title="Measure"><Ruler size={16} /></button>
             <button className="btn btn-sm" onClick={handleSave} title="Save"><Save size={16} /></button>
           </div>
         </div>
@@ -324,7 +262,7 @@ export default function EditorPage() {
             const Icon = t.icon;
             return <button key={t.id} className={`tool-btn ${sheet===t.id?'active':''}`} onClick={() => { setSheet(t.id); buzz(); }}><Icon size={19} /><span>{t.label}</span></button>;
           })}
-          <button className={`tool-btn ${sheet==='export'?'active':''}`} onClick={() => setSheet('export')}<ImageDown size={19} /><span>Export</span></button>
+          <button className={`tool-btn ${sheet==='export'?'active':''}`} onClick={() => setSheet('export')}><ImageDown size={19} /><span>Export</span></button>
           <button className="tool-btn primary" onClick={() => setView('furniture')}><Plus size={19} /><span>Add More</span></button>
         </div>
       </div>
@@ -387,14 +325,13 @@ function DetectedFurniture({ items }: { items: any[] }) {
 
 function ReconstructedRoom({ geometry }: { geometry: EstimatedRoomGeometry }) {
   const { width, length, height } = geometry;
-  const confidenceColor = geometry.confidence > 0.8 ? 'var(--accent)' : geometry.confidence > 0.5 ? 'var(--muted)' : 'var(--danger)';
+  if (width <= 0 || length <= 0 || height <= 0) return null;
   return (
-    <group position={[0, 0, 0]} rotation={[-Math.PI/2, 0, 0]}>
-      <boxGeometry width={width} height={height} depth={length} />
-      <meshStandardMaterial color="#ffe8e1" opacity={0.3} transparent={true} depthWrite={false} />
-      {/* Floor outline */}
-      <boxGeometry width={width} depth={length} thickness={0.1} />
-      <meshStandardMaterial color="#8b7a6a" opacity={0.5} />
+    <group position={[0, 0, 0]}>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[width, height, length]} />
+        <meshStandardMaterial color="#ffe8e1" opacity={0.18} transparent depthWrite={false} />
+      </mesh>
     </group>
   );
 }

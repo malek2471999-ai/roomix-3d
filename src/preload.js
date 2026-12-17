@@ -1,18 +1,19 @@
 // Preload script for Electron
 // Uses contextBridge to selectively expose Node.js APIs to the renderer.
-// Vite transforms the import syntax; Electron main uses CommonJS require().
 
-import { contextBridge, ipcRenderer } from 'electron';
+const { contextBridge, ipcRenderer } = require('electron');
 
-// Expose protected methods that allow the renderer to use
-// Node.js APIs with proper context isolation
 contextBridge.exposeInMainWorld('electron', {
-  // Secure API: get system info
   getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
-
-  // Secure API: select folder
   selectFolder: () => ipcRenderer.invoke('select-folder'),
-
-  // Secure API: save file
   saveFile: () => ipcRenderer.invoke('save-file'),
+
+  minimizeWindow: () => ipcRenderer.invoke('window-minimize'),
+  maximizeWindow: () => ipcRenderer.invoke('window-maximize'),
+  closeWindow: () => ipcRenderer.invoke('window-close'),
+
+  startPairing: () => ipcRenderer.invoke('pairing-start'),
+  getPairingStatus: (id, token) => ipcRenderer.invoke('pairing-status', id, token),
+  approvePairing: (id, token) => ipcRenderer.invoke('pairing-approve', id, token),
+  stopPairing: (id) => ipcRenderer.invoke('pairing-stop', id),
 });

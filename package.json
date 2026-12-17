@@ -3,11 +3,12 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5174",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "electron:dev": "wait-on http://localhost:5174 && electron . --preload src/preload.js",
-    "electron:build": "tsc -b && vite build && cp src/electron-main.js dist/electron/main.js && electron-builder build --win"
+    "typecheck": "tsc -b",
+    "electron:dev": "wait-on http://localhost:5174 && electron src/electron-main.js",
+    "electron:build": "npm run build && node scripts/copy-electron.cjs && electron-builder build --win"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
@@ -21,6 +22,7 @@
     "idb": "^8.0.4",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.92.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
@@ -33,22 +35,25 @@
   "main": "dist/electron/main.js",
   "files": [
     "dist/**/*",
-    "public/**/*",
-    "src/electron-main.js",
-    "src/preload.js"
+    "public/**/*"
   ],
   "build": {
     "appId": "com.roomix3d.roomix3d",
     "productName": "ROOMIX 3D",
     "copyright": "2024-2025 ROOMIX 3D Team",
     "directories": {
-      "output": "dist"
+      "output": "release"
     },
     "win": {
       "target": [
         "nsis"
       ],
-      "icon": "public/icon.svg"
+      "icon": "public/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "ROOMIX 3D Setup.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     }
   },
   "plugins": [],
@@ -56,6 +61,8 @@
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^30.0.0",
     "electron-builder": "^23.6.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.0",
     "wait-on": "^9.5.1"
   }
 }

@@ -1,8 +1,9 @@
 ﻿import { create } from 'zustand';
-import type { Project, FurnitureItem, ViewMode, ReconstructionStage, MediaAsset, DesignStyle, RoomConfig, DetectedElement, DetectedFurniture, EstimatedRoomGeometry, AINaturalLanguageCommand, AIDesignSuggestion } from '../types';
+import type { Project, FurnitureItem, ViewMode, MediaAsset, DesignStyle, RoomConfig, AINaturalLanguageCommand, AIDesignSuggestion, ReconstructionState, AIReconstructionResult } from '../types';
 import { createProject, cloneProject, clampItemToRoom, getCatalogItem, newItemId } from '../utils';
 import { saveProject, loadProject, deleteProject, listProjects } from '../storage/db';
 import { STYLE_PRESETS, FLOOR_OPTIONS } from '../data/catalog';
+import { AIProviderFactory } from '../ai/aiProvider';
 
 const LAST_PROJECT_KEY = 'roomix:lastProjectId';
 const FAV_KEY = 'roomix:favorites';
@@ -58,6 +59,8 @@ interface AppState {
   processAIReconstruction: (images: File[], video?: File) => Promise<AIReconstructionResult | null>;
   processAINaturalLanguage: (command: string, context: any) => Promise<AINaturalLanguageCommand | null>;
   generateAINDesignSuggestion: (style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial' | 'original') => Promise<AIDesignSuggestion | null>;
+  projectReconstructionFromResult: (result: AIReconstructionResult) => Partial<ReconstructionState>;
+  parsePositionOffset: (reason: string) => { x: number; y: number; z: number };
   // misc
   toggleFavorite: (catalogId: string) => void;
   setOnboarded: () => void;
@@ -297,29 +300,31 @@ export const useApp = create<AppState>((set, get) => ({
   processAIReconstruction: async (images: File[], video?: File) => {
     const result = await AIProviderFactory.processReconstruction('browser-vision', images, video);
     if (result) {
+      const normalized = result as unknown as AIReconstructionResult;
       set((s) => ({
         projects: s.projects.map(p => 
-          p.id === s.activeProjectId ? { ...p, reconstruction: { ...p.reconstruction, ...this.projectReconstructionFromResult(result) } } : p
+          p.id === s.activeProjectId ? { ...p, reconstruction: { ...p.reconstruction, ...get().projectReconstructionFromResult(normalized) } } : p
         ),
       }));
     }
-    return result;
+    return result as unknown as AIReconstructionResult | null;
   },
 
   projectReconstructionFromResult: (result: AIReconstructionResult): Partial<ReconstructionState> => {
     const geometry = result.geometry;
+    const confidenceLevel = (value: number) => value > 0.8 ? 'verified' : value > 0.5 ? 'high' : value > 0.2 ? 'medium' : value > 0 ? 'low' : 'very-low';
     return {
-      status: result.status,
+      status: result.status === 'partial' ? 'manual' : result.status === 'success' ? 'ready' : result.status,
       progress: 100,
       message: result.message,
       geometry: geometry.width > 0 && geometry.length > 0 
-        ? { width: geometry.width, length: geometry.length, height: geometry.height, confidence: geometry.confidence, source: geometry.source, verified: geometry.verified, confidenceLevel: geometry.confidence > 0.8 ? 'high' : geometry.confidence > 0.5 ? 'medium' : 'low' }
+        ? { width: geometry.width, length: geometry.length, height: geometry.height, confidence: geometry.confidence, source: geometry.source, verified: geometry.verified, confidenceLevel: confidenceLevel(geometry.confidence), warnings: geometry.warnings || [] }
         : undefined,
       elements: result.elements.length > 0 ? result.elements.map(el => ({
-        type: el.type, position: el.position, dimensions: el.dimensions, confidence: el.confidence, polygon: el.polygon
+        type: el.type, position: el.position, dimensions: el.dimensions, confidence: confidenceLevel(el.confidence as unknown as number), polygon: el.polygon
       })) : undefined,
       furniture: result.furniture.length > 0 ? result.furniture.map(fu => ({
-        catalogId: fu.catalogId, position: fu.position, rotation: fu.rotation, scale: fu.scale, confidence: fu.confidence
+        catalogId: fu.catalogId, position: fu.position, rotation: fu.rotation, scale: fu.scale, confidence: confidenceLevel(fu.confidence as unknown as number)
       })) : undefined,
       stages: result.stages
     };
@@ -345,7 +350,7 @@ export const useApp = create<AppState>((set, get) => ({
           if (existing) {
             // Apply adjustment to existing item
             get().updateItem(existing.id, {
-              position: { ...existing.position, ...this.parsePositionOffset(adj.reason) },
+              position: { ...existing.position, ...get().parsePositionOffset(adj.reason) },
               rotation: { ...existing.rotation, y: existing.rotation.y + (adj.reason.includes('rotate') ? Math.PI/8 : 0) }
             });
           } else {

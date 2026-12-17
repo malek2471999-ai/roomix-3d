@@ -246,7 +246,7 @@ export class BrowserVisionAIProvider extends AIProvider {
         const imgUrl = URL.createObjectURL(img);
         
         // Use helper function for proper promise-based loading with cleanup
-        const loaded = await loadImageWithCleanup(imgElement, imgUrl);
+        const loaded = await this.loadImageWithCleanup(imgElement, imgUrl);
         
         // Check minimum size AFTER load
         if (loaded.width < 128 || loaded.height < 96) {
@@ -283,7 +283,7 @@ export class BrowserVisionAIProvider extends AIProvider {
         ? ` ${videoFiles.length} video file(s) detected - video reconstruction not supported. ` : '';
       return {
         status: 'manual',
-        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', 
+        geometry: { width: 0, length: 0, height: 0, confidence: 0, source: 'manual', verified: false, confidenceLevel: 'very-low', isEstimated: false,
           warnings: [...qualityIssues, `Only ${imageCount} image(s)${videoInfo}for reconstruction. Photogrammetry requires 3+ clear images from different angles.`].filter(Boolean) },
         elements: [],
         furniture: [],
@@ -332,6 +332,7 @@ export class BrowserVisionAIProvider extends AIProvider {
         `⚠️ Automatic photogrammetry cannot extract dimensions from these images. ` +
         `Continue with manual room setup (fully functional) or import a GLB model below. ` +
         `To enable real photogrammetry, a backend service with COLMAP/OpenCV processing is recommended.`,
+      timestamp: Date.now(),
       stages: ['image_validation', 'feature_detection'] as ReconstructionStage[]
     };
   }
@@ -396,7 +397,7 @@ export class BrowserVisionAIProvider extends AIProvider {
   /**
    * Compute Laplacian variance to detect blurriness.
    */
-  private _computeLaplacianVariance(pixelData: Uint8Array, width: number, height: number): number {
+  private _computeLaplacianVariance(pixelData: ArrayLike<number>, width: number, height: number): number {
     let sum = 0;
     let count = 0;
     
@@ -437,7 +438,7 @@ export class BrowserVisionAIProvider extends AIProvider {
    * feature correspondences between images and triangulate 3D points.
    * Here, we honestly return 0 dimensions because we cannot extract real measurements from images alone.
    */
-  private _estimateRoomGeometry(numViews: number): { width: number; length: number; height: number; confidence: number; isEstimated: boolean } {
+  private _estimateRoomGeometry(_numViews: number): { width: number; length: number; height: number; confidence: number; isEstimated: boolean } {
     // Honest approach: We cannot extract real room dimensions from images
     // without a COLMAP/SfM pipeline. Do NOT use Math.random() for fake measurements.
     // Return 0 dimensions and mark isEstimated: false (unknown, not estimates).
@@ -447,6 +448,14 @@ export class BrowserVisionAIProvider extends AIProvider {
     // The honest response is 0 dimensions with clear disclaimer.
     return { width: 0, length: 0, height: 0, confidence: 0, isEstimated: false };
   }
+
+  override async naturalLanguage(command: string, context: any): Promise<AINaturalLanguageCommand | null> {
+    return processNaturalLanguage(command, context);
+  }
+
+  override async designSuggestion(project: any, style?: ('modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial') | 'original'): Promise<AIDesignSuggestion | null> {
+    return generateDesignSuggestion(project, style === 'original' ? undefined : style);
+  }
 }
 
 /** 
@@ -454,9 +463,7 @@ export class BrowserVisionAIProvider extends AIProvider {
  * Returns parsed intent and parameters that the application validates and applies.
  * Honest about parsing limitations.
  */
-export async function processNaturalLanguage(command: string, context: any): Promise<AINaturalLanguageCommand | null> {
-  const lower = command.toLowerCase().trim();
-
+export async function processNaturalLanguage(command: string, _context: any): Promise<AINaturalLanguageCommand | null> {
   // Parse intent
   let intent: AINaturalLanguageIntent = 'unknown';
   let parsedParameters: Record<string, any> = {};
@@ -521,7 +528,7 @@ export async function processNaturalLanguage(command: string, context: any): Pro
 /** Generate AI design suggestion based on room geometry and style.
  * Suggestions are style-based with clear descriptions, not claimed as verified from images.
  */
-export async function generateDesignSuggestion(project: any, style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial'): Promise<AIDesignSuggestion | null> {
+export async function generateDesignSuggestion(_project: any, style?: 'modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial'): Promise<AIDesignSuggestion | null> {
   const selectedStyle = style || 'modern';
 
   const palettes: Record<string, string[]> = {
@@ -562,6 +569,45 @@ function _getStyleDescription(style: string): string {
     industrial: 'Raw materials, concrete, darker tones, open layout'
   };
   return descriptions[style] || '';
+}
+
+/**
+ * Central registry for AI providers. The renderer never talks to a provider
+ * directly; it always goes through this factory so providers can be swapped
+ * or disabled without changing UI code.
+ */
+export class AIProviderFactory {
+  private static readonly providers = new Map<string, AIProvider>();
+
+  static registerProvider(name: string, provider: AIProvider): void {
+    AIProviderFactory.providers.set(name, provider);
+  }
+
+  static getProvider(name: string): AIProvider {
+    const provider = AIProviderFactory.providers.get(name);
+    if (!provider) throw new Error(`AI provider "${name}" is not registered.`);
+    return provider;
+  }
+
+  static listProviders(): AIProviderConfig[] {
+    return Array.from(AIProviderFactory.providers.values()).map((p) => p.config);
+  }
+
+  static async processReconstruction(name: string, images: File[], video?: File): Promise<AIReconstructionResult | null> {
+    return AIProviderFactory.getProvider(name).reconstruction(images, video);
+  }
+
+  static async processNaturalLanguage(name: string, command: string, context: any): Promise<AINaturalLanguageCommand | null> {
+    return AIProviderFactory.getProvider(name).naturalLanguage(command, context);
+  }
+
+  static async generateDesignSuggestion(
+    name: string,
+    project: any,
+    style?: ('modern' | 'minimalist' | 'luxury' | 'scandinavian' | 'industrial') | 'original',
+  ): Promise<AIDesignSuggestion | null> {
+    return AIProviderFactory.getProvider(name).designSuggestion(project, style);
+  }
 }
 
 // Register default providers

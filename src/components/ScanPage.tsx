@@ -1,5 +1,6 @@
 ﻿import { useRef, useState, useEffect } from 'react';
-import { Upload, Image as ImageIcon, Video, Camera, Trash2, CheckCircle2, Box, Loader2, Info, FileBox, Lightbulb } from 'lucide-react';
+import QRCode from 'qrcode';
+import { Upload, Image as ImageIcon, Video, Camera, Trash2, CheckCircle2, Box, Loader2, Info, FileBox, Lightbulb, Share2 as Share, ShieldCheck, Smartphone } from 'lucide-react';
 import { useApp } from '../store/useApp';
 import { formatBytes, isImageFile, isVideoFile, readFileAsDataUrl } from '../utils';
 import type { MediaAsset } from '../types';
@@ -18,20 +19,108 @@ export default function ScanPage() {
 
   const ensureProject = async () => ensureActiveProject('Scanned Room');
 
-  // Generate unique session ID for phone connection
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  // One-time, local-network pairing session created by the Electron main process.
+  const [pairing, setPairing] = useState<PairingSessionInfo | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [pairApproved, setPairApproved] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
 
   useEffect(() => {
-    // Generate session ID when a project is active
-    const generateId = () => crypto.randomUUID().slice(0, 8).toUpperCase();
-    if (project) {
-      setSessionId(generateId());
+    if (!pairing) {
+      setQrDataUrl(null);
+      return;
     }
-  }, [project]);
+    let cancelled = false;
+    QRCode.toDataURL(pairing.url, {
+      errorCorrectionLevel: 'M',
+      width: 220,
+      margin: 1,
+      color: { dark: '#172033', light: '#ffffff' },
+    }).then((dataUrl) => { if (!cancelled) setQrDataUrl(dataUrl); }).catch(() => {
+      if (!cancelled) setPairError('Could not render the QR code.');
+    });
 
-  // URL for phone to open same session
-  const sessionUrl = sessionId ? `${window.location.origin}/session/${sessionId}` : null;
+    const poll = async () => {
+      const api = window.electron;
+      if (!api?.getPairingStatus) return;
+      try {
+        const status = await api.getPairingStatus(pairing.id, pairing.token);
+        if (cancelled) return;
+        setPendingCount(status.count || 0);
+        setPairApproved(Boolean(status.approved));
+        if (status.expired) setPairError('Pairing session expired. Start a new one.');
+      } catch {
+        if (!cancelled) setPairError('Could not read pairing status.');
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [pairing]);
+
+  const startPairing = async () => {
+    const api = window.electron;
+    if (!api?.startPairing) {
+      setNotice('QR phone pairing is available in the Windows desktop app.');
+      return;
+    }
+    setIsConnecting(true);
+    setPairError(null);
+    setPendingCount(0);
+    setPairApproved(false);
+    try {
+      const session = await api.startPairing();
+      setPairing(session);
+      setNotice('Secure pairing session started.');
+    } catch (e: any) {
+      setPairError(e?.message || 'Could not start pairing.');
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const stopPairing = async () => {
+    if (pairing && window.electron?.stopPairing) {
+      await window.electron.stopPairing(pairing.id).catch(() => undefined);
+    }
+    setPairing(null);
+    setPendingCount(0);
+    setPairApproved(false);
+    setPairError(null);
+  };
+
+  const approvePhonePhotos = async () => {
+    const api = window.electron;
+    if (!pairing || !api?.approvePairing) return;
+    setIsConnecting(true);
+    setPairError(null);
+    try {
+      const files = await api.approvePairing(pairing.id, pairing.token);
+      if (!files.length) {
+        setNotice('No photos have been sent from the phone yet.');
+        return;
+      }
+      await ensureProject();
+      addMedia(files.map((file) => ({
+        id: crypto.randomUUID(),
+        name: file.name,
+        type: 'image' as const,
+        mime: file.mime,
+        size: file.size,
+        dataUrl: file.dataUrl,
+        addedAt: Date.now(),
+      })));
+      setReconstruction({ status: 'idle', progress: 0, message: `${files.length} phone photo(s) added. Run analysis when you're ready.` });
+      setNotice(`${files.length} photo(s) received from your phone.`);
+      await stopPairing();
+    } catch (e: any) {
+      setPairError(e?.message || 'Could not approve the paired photos.');
+    } finally {
+      setIsConnecting(false);
+    }
+  };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -103,7 +192,7 @@ export default function ScanPage() {
         ? `Confidence: ${(result.geometry.confidence*100).toFixed(0)}%`
         : 'Low confidence - manual verification recommended';
       
-      const furnitureInfo = result?.furniture?.length > 0
+      const furnitureInfo = result && result.furniture && result.furniture.length > 0
         ? `${result.furniture.length} furniture item(s) detected with limited confidence.`
         : 'No furniture detected automatically.';
       
@@ -171,47 +260,54 @@ export default function ScanPage() {
           {busy && <div className="text-sm text-[var(--muted)] flex items-center gap-2 mb-3"><Loader2 size={16} className="animate-spin" /> Processing…</div>}
 
           {/* Phone Connection Section */}
-          {sessionId && !isConnecting && (
-            <div className="mt-4 panel p-5">
-              <h2 className="font-semibold flex items-center gap-2 mb-1"><Share size={18} className="text-[var(--accent)]" /> Connect Phone</h2>
-              <p className="text-sm text-[var(--muted)] mb-4">
-                Display this session ID on your phone, or scan the code below to open the same project.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3 items-center">
-                <span className="text-sm font-medium text-[var(--ink)]">Session ID:</span>
-                <input
-                  type="text"
-                  value={sessionId}
-                  readOnly
-                  className="flex-1 rounded-xl px-4 py-2 border border-[var(--line)] font-mono focus:ring-2 focus:ring-[var(--accent)] focus:border-transparent"
-                  title="Copy and share with phone"
-                />
-                <button
-                  onClick={() => navigator.clipboard?.writeText(sessionId)}
-                  className="btn btn-soft text-sm px-4"
-                  title="Copy to clipboard"
-                >
-                  Copy
-                </button>
-              </div>
-              {sessionUrl && (
-                <div className="mt-3">
-                  <div className="text-xs text-[var(--muted)]">Open on phone:</div>
-                  <a
-                    href={sessionUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sm text-[var(--accent)] underline underline-offset-2 cursor-pointer"
-                  >
-                    roomix.ai/session/{sessionId}
-                  </a>
-                  <p className="text-[10px] text-[var(--muted)] mt-1">
-                    Both devices must be on the same Wi-Fi network for project sync.
-                  </p>
-                </div>
-              )}
+          <div className="mt-4 panel p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-semibold flex items-center gap-2 mb-1"><Share size={18} className="text-[var(--accent)]" /> Connect Phone Camera</h2>
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.08em] text-[var(--muted)]"><ShieldCheck size={13} /> ONE-TIME SESSION</span>
             </div>
-          )}
+            <p className="text-sm text-[var(--muted)] mb-4">
+              Scan the QR with your phone to open the local camera page. Photos wait on this device until you approve them below.
+            </p>
+
+            {!pairing ? (
+              <button className="btn btn-primary justify-center" onClick={startPairing} disabled={isConnecting}>
+                {isConnecting ? <Loader2 size={16} className="animate-spin" /> : <Smartphone size={16} />}
+                {isConnecting ? 'Starting session…' : 'Start secure pairing'}
+              </button>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-5 items-start">
+                <div className="w-[220px] max-w-full rounded-xl border border-[var(--line)] bg-white p-3 flex flex-col items-center">
+                  {qrDataUrl ? <img src={qrDataUrl} alt="Phone pairing QR code" className="w-full aspect-square" /> : <div className="w-full aspect-square flex items-center justify-center"><Loader2 size={22} className="animate-spin text-[var(--muted)]" /></div>}
+                  <span className="mt-2 text-[10px] text-[#64748b]">Scan with your phone</span>
+                </div>
+                <div className="min-w-0 space-y-3">
+                  <div>
+                    <div className="text-xs text-[var(--muted)]">Session ID</div>
+                    <div className="flex gap-2 mt-1">
+                      <input type="text" value={pairing.id} readOnly className="flex-1 min-w-0 rounded-xl px-3 py-2 border border-[var(--line)] font-mono text-sm" />
+                      <button className="btn btn-sm" onClick={() => navigator.clipboard?.writeText(pairing.url)}>Copy link</button>
+                    </div>
+                  </div>
+                  <a href={pairing.url} target="_blank" rel="noopener noreferrer" className="block text-sm text-[var(--accent)] underline underline-offset-2 break-all">{pairing.url}</a>
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3 text-sm">
+                    <div className="flex items-center justify-between"><span className="text-[var(--muted)]">Photos waiting</span><strong>{pendingCount}</strong></div>
+                    <div className={`mt-1 ${pairApproved ? 'text-[#496657]' : 'text-[var(--muted)]'}`}>
+                      {pairApproved ? 'Approved — photos added to the project.' : 'Not approved yet.'}
+                    </div>
+                  </div>
+                  {pairError && <div className="text-sm text-[#a44d43]">{pairError}</div>}
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn btn-primary btn-sm" onClick={approvePhonePhotos} disabled={isConnecting || pendingCount === 0}>
+                      {isConnecting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                      Approve &amp; add {pendingCount || ''} photo(s)
+                    </button>
+                    <button className="btn btn-sm" onClick={stopPairing} disabled={isConnecting}>Cancel session</button>
+                  </div>
+                  <p className="text-[10px] text-[var(--muted)]">Both devices must be on the same Wi-Fi network. The session expires after 10 minutes.</p>
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="mt-4">
             <div className="label">Uploaded Media ({p?.media.length || 0})</div>

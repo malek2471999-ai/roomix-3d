@@ -17,7 +17,7 @@ export function createProject(name?: string): Project {
     room,
     items: [],
     media: [],
-    reconstruction: { status: 'idle', progress: 0, message: 'No media uploaded yet.' },
+    reconstruction: { status: 'idle', progress: 0, message: 'No media uploaded yet.', stages: [] },
     style: 'original',
     notes: '',
   };

@@ -65,18 +65,20 @@ ROOMIX 3D can also be installed as a native Windows desktop application.
 1. Ensure [Node.js](https://nodejs.org/) (v20+) is installed
 2. Install dependencies: `npm install`
 3. Build and create the Windows installer: `npm run electron:build`
-4. The NSIS installer will be generated in the `dist/` folder
+4. The NSIS installer will be generated in the `release/` folder as `ROOMIX 3D Setup.exe`
 
 ### Manual Installation from Release
 Pre-built Windows installers are available on the [GitHub Releases](https://github.com/malek2471999-ai/roomix-3d/releases) page.
 
 ### Using the App
-- The app functions as a Progressive Web App (PWA) when run in a browser
-- When installed via the Windows installer, it runs as a standalone desktop application
-- All features (3D editor, furniture library, AI Designer, project management, import/export) are available
-- Phone camera connection: use the **Connect Phone** feature in Scan Studio to generate a session ID, then open the same session on your phone via the shared URL
+- The app functions as a Progressive Web App (PWA) when run in a browser, with the original mobile-first layout
+- In Electron (or on wide screens), the integrated desktop studio UI is used: native-style titlebar, workspace navigation, toolbar, and an editor inspector for objects, transforms, materials, and quick-add
+- All features (3D editor, furniture library, AI Designer, project management, import/export) remain available
+- Phone camera connection: use **Connect Phone** in Scan Studio to start a session, then open the shared session URL on your phone and approve the pairing. Both devices must be on the same network.
 
 ### Development
 - `npm run dev` — starts the Vite development server at `http://localhost:5174`
-- `npm run electron:dev` — starts Electron in development mode with hot-reload
-- `npm run electron:build` — builds the Windows NSIS installer
+- `npm run electron:dev` — starts Electron in development mode
+- `npm run typecheck` — runs the TypeScript project check without bundling
+- `npm run build` — type-checks and builds the production web assets
+- `npm run electron:build` — builds the React app, copies Electron entry files, and creates the Windows NSIS installer

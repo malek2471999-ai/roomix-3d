@@ -1,5 +1,6 @@
 ﻿import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
+import type { NormalizedOutputOptions, OutputBundle } from 'rollup'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -8,7 +9,7 @@ function precacheManifest(): Plugin {
   return {
     name: 'roomix-precache-manifest',
     apply: 'build',
-    generateBundle(_options, bundle) {
+    generateBundle(_options: NormalizedOutputOptions, bundle: OutputBundle) {
       const assets = [
         '/',
         '/index.html',
@@ -35,7 +36,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
-        manualChunks(id) {
+        manualChunks(id: string) {
           if (id.includes('node_modules/three') || id.includes('@react-three')) return 'three'
           if (id.includes('node_modules/react') || id.includes('node_modules/zustand')) return 'react'
         },
