@@ -1,5 +1,5 @@
 // Electron main process for ROOMIX 3D
-// CommonJS require() for Electron compatibility
+// CommonJS require() for Electron compatibility (no "type": "module")
 
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
@@ -37,7 +37,7 @@ const createWindow = () => {
   });
 
   // Load the index.html of the app.
-  // Development: load from Vite dev server
+  // Development: load from Vite dev server at http://localhost:5174
   // Production: load from the app's built dist folder
   if (isDevelopment) {
     mainWindow.loadURL('http://localhost:5174');

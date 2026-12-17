@@ -1,6 +1,6 @@
 // Preload script for Electron
 // Uses contextBridge to selectively expose Node.js APIs to the renderer.
-// Vite transforms the import syntax regardless of package.json "type" field.
+// Vite transforms the import syntax; Electron main uses CommonJS require().
 
 import { contextBridge, ipcRenderer } from 'electron';
 
