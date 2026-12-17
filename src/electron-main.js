@@ -16,18 +16,6 @@ app.setAppUserModelId('com.roomix3d.roomix3d');
 // Determine environment: Electron sets NODE_ENV based on build mode
 const isDevelopment = process.env.NODE_ENV !== 'production';
 
-// Configure the correct renderer path based on environment
-// In production: app.getAppPath() points to the installed app directory
-// In development: load from the Vite dev server
-const getHtmlPath = () => {
-  if (isDevelopment) {
-    // Development: load from Vite dev server at http://localhost:5174
-    return 'index.html';
-  }
-  // Production: load from the packaged app's dist folder
-  return path.join(app.getAppPath(), 'dist', 'index.html');
-};
-
 // Create the browser window.
 const createWindow = () => {
   const mainWindow = new BrowserWindow({
@@ -49,20 +37,16 @@ const createWindow = () => {
   });
 
   // Load the index.html of the app.
-  mainWindow.loadHTML(
-    await fetch(getHtmlPath()).then((r) => r.text()),
-    { baseURL: isDevelopment ? 'http://localhost:5174' : undefined }
-  );
-
-  // Open the DevTools in development mode (remove for production)
+  // Development: load from Vite dev server
+  // Production: load from the app's built dist folder
   if (isDevelopment) {
+    mainWindow.loadURL('http://localhost:5174');
+    // Open the DevTools in development mode (remove for production)
     mainWindow.webContents.openDevTools();
+  } else {
+    // Production: load index.html from the app package
+    mainWindow.loadFile(path.join(__dirname, 'index.html'));
   }
-
-  // Emitted when the window is closed.
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
 };
 
 // When app is ready, create the window
