@@ -57,3 +57,26 @@ The signed/debug output appears under `android/app/build/outputs/apk/debug/`.
 
 - Projects and imported media are stored locally on your device; no account or cloud service is required.
 - Automatic photogrammetry / Gaussian splatting is an integration point. This version performs real local media inspection and supports importing a reconstructed GLB model, with manual setup as a fully functional fallback.
+
+## Windows Desktop App
+ROOMIX 3D can also be installed as a native Windows desktop application.
+
+### Installation
+1. Ensure [Node.js](https://nodejs.org/) (v20+) is installed
+2. Install dependencies: `npm install`
+3. Build and create the Windows installer: `npm run electron:build`
+4. The NSIS installer will be generated in the `dist/` folder
+
+### Manual Installation from Release
+Pre-built Windows installers are available on the [GitHub Releases](https://github.com/malek2471999-ai/roomix-3d/releases) page.
+
+### Using the App
+- The app functions as a Progressive Web App (PWA) when run in a browser
+- When installed via the Windows installer, it runs as a standalone desktop application
+- All features (3D editor, furniture library, AI Designer, project management, import/export) are available
+- Phone camera connection: use the **Connect Phone** feature in Scan Studio to generate a session ID, then open the same session on your phone via the shared URL
+
+### Development
+- `npm run dev` — starts the Vite development server at `http://localhost:5174`
+- `npm run electron:dev` — starts Electron in development mode with hot-reload
+- `npm run electron:build` — builds the Windows NSIS installer

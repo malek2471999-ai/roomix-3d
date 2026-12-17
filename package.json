@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "electron:dev": "wait-on http://localhost:5174 && electron . --preload src/preload.js",
+    "electron:build": "electron-builder build --win"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
@@ -28,13 +29,33 @@
     "uuid": "^14.0.3",
     "zustand": "^5.1.0"
   },
+  "productName": "ROOMIX 3D",
+  "description": "Premium 3D room planner for interior design",
+  "main": "dist/electron/main.js",
+  "files": [
+    "dist/**/*",
+    "src/**/*",
+    "!src/**/*.test.*",
+    "!src/**/*.spec.*"
+  ],
+  "build": {
+    "appId": "com.roomix3d.roomix3d",
+    "productName": "ROOMIX 3D",
+    "copyright": "2024-2025 ROOMIX 3D Team",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "public/icon.svg"
+    }
+  },
+  "plugins": [
+    "electron-vite-plugin"
+  ],
   "devDependencies": {
-    "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "oxlint": "^1.97.0",
-    "typescript": "~7.0.2",
-    "vite": "^5.4.21"
+    "wait-on": "^9.5.1"
   }
 }
