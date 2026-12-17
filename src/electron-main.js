@@ -1,5 +1,5 @@
-// Electon main process for ROOMIX 3D
-// Uses CommonJS require() for Electron compatibility with process.env.NODE_ENV
+// Electron main process for ROOMIX 3D
+// CommonJS require() for Electron compatibility
 
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
@@ -45,7 +45,7 @@ const createWindow = () => {
     mainWindow.webContents.openDevTools();
   } else {
     // Production: load index.html from the app package
-    mainWindow.loadFile(path.join(__dirname, 'index.html'));
+    mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
 };
 

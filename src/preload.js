@@ -1,6 +1,6 @@
 // Preload script for Electron
-// This script is evaluated before the renderer DOM is created.
-// It uses contextBridge to selectively expose Node.js APIs to the renderer.
+// Uses contextBridge to selectively expose Node.js APIs to the renderer.
+// Vite transforms the import syntax regardless of package.json "type" field.
 
 import { contextBridge, ipcRenderer } from 'electron';
 
