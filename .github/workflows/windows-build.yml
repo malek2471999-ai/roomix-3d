@@ -13,7 +13,7 @@ jobs:
     name: Build Windows Installer
     runs-on: windows-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write
 
     steps:
@@ -31,26 +31,15 @@ jobs:
       - name: Build Vite app
         run: npm run build
 
-      - name: Install Electron and build
+      - name: Install Electron and build Windows installer
         run: npm run electron:build
 
-      - name: Upload installer as Release asset
+      - name: Publish installer to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ROOMIX*Setup*
-          token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            dist/ROOMIX 3D Setup.exe
+            dist/ROOMIX 3D Setup.exe.blockmap
           name: ROOMIX 3D ${{ github.event.release.tag_name || 'Windows Installer' }}
           overwrite: true
-
-  # Optional: Test the installer
-  # test-install:
-  #   needs: build-windows
-  #   runs-on: windows-latest
-  #   steps:
-  #     - name: Download installer
-  #       uses: actions/download-artifact@v4
-  #       with:
-  #         name: ROOMIX-3D-Windows-Installer
-  #     - name: Install and verify
-  #       run: >
-         & '"dist\ROOMIX 3D Setup.exe" /quiet'
+          draft: false

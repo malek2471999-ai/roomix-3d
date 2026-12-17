@@ -2,7 +2,6 @@
   "name": "roomix-3d",
   "private": true,
   "version": "0.0.0",
-  "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -34,9 +33,7 @@
   "main": "dist/electron/main.js",
   "files": [
     "dist/**/*",
-    "src/**/*",
-    "!src/**/*.test.*",
-    "!src/**/*.spec.*"
+    "public/**/*"
   ],
   "build": {
     "appId": "com.roomix3d.roomix3d",
@@ -52,9 +49,7 @@
       "icon": "public/icon.svg"
     }
   },
-  "plugins": [
-    "electron-vite-plugin"
-  ],
+  "plugins": [],
   "devDependencies": {
     "wait-on": "^9.5.1"
   }
