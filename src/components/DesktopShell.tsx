@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard, FolderOpen, ScanLine, PencilRuler, Armchair, Settings,
-  Undo2, Redo2, Save, Bell, Minus, Square, X, Search, Plus, Trash2, Copy,
+  Undo2, Redo2, Save, Bell, Search, Plus, Trash2, Copy,
   Eye, EyeOff, Lock, Unlock, RotateCw, Maximize2, Ruler, Layers,
   ShieldCheck, Monitor, HardDrive, Cpu, ExternalLink,
   ChevronRight, Clock, SlidersHorizontal, Box,
 } from 'lucide-react';
 import { useApp } from '../store/useApp';
+import { isStandalonePwa } from '../pwa';
 import { CATALOG } from '../data/catalog';
 import type { FurnitureItem, ViewMode } from '../types';
 
@@ -46,30 +47,20 @@ const MATERIALS = [
   { name: 'Concrete', color: '#6b707a', material: 'stone' as const },
 ];
 
-function electronCall(name: 'minimizeWindow' | 'maximizeWindow' | 'closeWindow') {
-  const api = (window as any).electron;
-  if (api && typeof api[name] === 'function') {
-    Promise.resolve(api[name]()).catch(() => undefined);
-  }
+function toggleFullscreen() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => undefined);
+  else document.exitFullscreen?.().catch(() => undefined);
 }
 
 export default function DesktopShell({ children }: DesktopShellProps) {
   const { view, setView, getActive, saveActive, undo, redo, history, notice, error } = useApp();
   const active = getActive();
   const [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-  const [systemInfo, setSystemInfo] = useState<string>('Desktop');
+  const [systemInfo] = useState<string>(isStandalonePwa() ? 'PWA DESKTOP' : 'WEB DESKTOP');
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), 30_000);
     return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    const api = (window as any).electron;
-    if (!api?.getSystemInfo) return;
-    Promise.resolve(api.getSystemInfo())
-      .then((info: any) => setSystemInfo(String(info?.platform || 'Desktop').toUpperCase()))
-      .catch(() => undefined);
   }, []);
 
   const go = (id: ViewMode) => {
@@ -83,17 +74,14 @@ export default function DesktopShell({ children }: DesktopShellProps) {
   return (
     <div className="desktop-app">
       <header className="desktop-titlebar">
-        <div className="window-controls">
-          <button className="traffic close" onClick={() => electronCall('closeWindow')} aria-label="Close window"><X size={10} /></button>
-          <button className="traffic minimize" onClick={() => electronCall('minimizeWindow')} aria-label="Minimize window"><Minus size={10} /></button>
-          <button className="traffic maximize" onClick={() => electronCall('maximizeWindow')} aria-label="Maximize window"><Square size={9} /></button>
-        </div>
+        <div className="titlebar-mark"><Box size={13} /></div>
         <div className="titlebar-title">
-          <Box size={13} /> <span>ROOMIX 3D</span><span className="titlebar-sep">—</span>
+          <span>ROOMIX 3D</span><span className="titlebar-sep">-</span>
           <span className="titlebar-project">{active ? active.name : viewTitles[view]}</span>
         </div>
         <div className="titlebar-status">
           <span className="status-dot" /> {systemInfo}
+          <button className="titlebar-fullscreen" onClick={toggleFullscreen} title="Toggle fullscreen"><Maximize2 size={12} /></button>
           <span className="titlebar-clock">{clock}</span>
         </div>
       </header>

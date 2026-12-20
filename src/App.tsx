@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp } from './store/useApp';
 import Dashboard from './components/Dashboard';
 import RoomsPage from './components/RoomsPage';
@@ -7,7 +7,8 @@ import EditorPage from './components/EditorPage';
 import FurniturePage from './components/FurniturePage';
 import SettingsPage from './components/SettingsPage';
 import DesktopShell from './components/DesktopShell';
-import { Boxes, Home, FolderOpen, ScanLine, PencilRuler, Armchair, X, CheckCircle2, AlertCircle, Sparkles, ArrowRight } from 'lucide-react';
+import { usePwa } from './pwa';
+import { Boxes, Home, FolderOpen, ScanLine, PencilRuler, Armchair, X, CheckCircle2, AlertCircle, Sparkles, ArrowRight, Download, RefreshCw } from 'lucide-react';
 import type { ViewMode } from './types';
 
 const navItems: { id: ViewMode; label: string; icon: any }[] = [
@@ -24,17 +25,15 @@ const onboardingSteps = [
   { icon: Sparkles, title: 'Refine and export', body: 'Change materials, lighting, and styles. Export PNG, GLB, JSON, or a report.' },
 ];
 
-function useDesktopMode() {
-  const [isDesktop, setIsDesktop] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return Boolean((window as any).electron) || window.innerWidth >= 980;
-  });
+function useDesktopMode(standalone: boolean) {
+  const [isDesktop, setIsDesktop] = useState(() => standalone || window.innerWidth >= 980);
 
   useEffect(() => {
-    const update = () => setIsDesktop(Boolean((window as any).electron) || window.innerWidth >= 980);
+    const update = () => setIsDesktop(standalone || window.innerWidth >= 980);
     window.addEventListener('resize', update);
+    update();
     return () => window.removeEventListener('resize', update);
-  }, []);
+  }, [standalone]);
 
   return isDesktop;
 }
@@ -44,7 +43,8 @@ export default function App() {
   const [confirm, setConfirm] = useState<{message:string; onYes:()=>void} | null>(null);
   const [showOnboard, setShowOnboard] = useState(!onboarded);
   const [onboardStep, setOnboardStep] = useState(0);
-  const isDesktop = useDesktopMode();
+  const pwa = usePwa();
+  const isDesktop = useDesktopMode(pwa.standalone);
 
   useEffect(() => { refreshProjects().then(()=>restoreLastProject()); }, [refreshProjects, restoreLastProject]);
   useEffect(() => { if (!onboarded) setShowOnboard(true); }, [onboarded]);
@@ -65,7 +65,7 @@ export default function App() {
 
   const pages = (
     <>
-      {loading && <div className="px-4 py-2 text-xs text-[var(--muted)] border-b border-[var(--line)] bg-[var(--bg-2)]">Loading…</div>}
+      {loading && <div className="px-4 py-2 text-xs text-[var(--muted)] border-b border-[var(--line)] bg-[var(--bg-2)]">Loading.</div>}
       <div className="flex-1 min-h-0 overflow-hidden">
         {view === 'dashboard' && <Dashboard />}
         {view === 'rooms' && <RoomsPage />}
@@ -90,7 +90,7 @@ export default function App() {
         <div className="flex items-center gap-2">
           {active && <button className="btn btn-sm hidden sm:inline-flex" onClick={() => saveActive()}>Save</button>}
           <button className={`btn btn-ghost btn-icon ${view==='settings'?'text-[var(--accent)]':'text-[var(--muted)]'}`} onClick={() => setView('settings')} aria-label="Settings">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1 1 0 0 0 .2 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.8.2 1 1 0 0 0-.2.6V21a2 2 0 0 1-4 0v-.1a1 1 0 0 0-1.8-.2 1 1 0 0 0-1.8-.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1 1 0 0 0-.2-1.8 1 1 0 0 0-.6-.2H3a2 2 0 0 1 0-4h.1a1 1 0 0 0 .2-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.8-.2 1 1 0 0 0 .2-.6V3a2 2 0 0 1 4 0v.1a1 1 0 0 0 1.8.2 1 1 0 0 0 1.8.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1 1 0 0 0 .2 1.8 1 1 0 0 0 .6.2H21a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.2.6z"/></svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1 1 0 0 0 .2 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.8.2 1 1 0 0 0-.2.6V21a2 2 0 0 1-4 0v-.1a1 1 0 0 0-1.8-.2 1 1 0 0 0-1.8-.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1 1 0 0 0-.2-1.8 1 1 0 0 0-.6-.2H3a2 2 0 0 1 0-4h.1a1 1 0 0 0 .2-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.8-.2 1 1 0 0 0 .2-.6V3a2 2 0 0 1 4 0v.1a1 1 0 0 0 1.8.2 1 1 0 0 0 1.8.2l.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 .2 1.8 1 1 0 0 0 .6.2H21a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.2.6z"/></svg>
           </button>
         </div>
       </header>
@@ -102,7 +102,7 @@ export default function App() {
             {active ? (
               <div>
                 <div className="font-semibold truncate">{active.name}</div>
-                <div className="text-xs text-[var(--muted)] mt-1">{active.room.width.toFixed(1)}m × {active.room.length.toFixed(1)}m × {active.room.height.toFixed(1)}m</div>
+                <div className="text-xs text-[var(--muted)] mt-1">{active.room.width.toFixed(1)}m x {active.room.length.toFixed(1)}m x {active.room.height.toFixed(1)}m</div>
                 <button className="btn btn-sm w-full mt-4" onClick={() => saveActive()}>Save project</button>
               </div>
             ) : <div className="text-sm text-[var(--muted)]">No project open</div>}
@@ -114,7 +114,7 @@ export default function App() {
               return <button key={item.id} onClick={() => go(item.id)} className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm mb-1.5 transition-colors ${activeNav?'bg-[#f1e9dd] text-[var(--accent)] font-semibold':'text-[#5f666d] hover:bg-[#f3efea]'}`}><Icon size={18}/><span>{item.label}</span></button>;
             })}
             <button onClick={() => setView('settings')} className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm mb-1.5 transition-colors ${view==='settings'?'bg-[#f1e9dd] text-[var(--accent)] font-semibold':'text-[#5f666d] hover:bg-[#f3efea]'}`}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1 1 0 0 0 .2 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.8.2 1 1 0 0 0-.2.6V21a2 2 0 0 1-4 0v-.1a1 1 0 0 0-1.8-.2 1 1 0 0 0-1.8-.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1 1 0 0 0-.2-1.8 1 1 0 0 0-.6-.2H3a2 2 0 0 1 0-4h.1a1 1 0 0 0 .2-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.8-.2 1 1 0 0 0 .2-.6V3a2 2 0 0 1 4 0v.1a1 1 0 0 0 1.8.2 1 1 0 0 0 1.8.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1 1 0 0 0 .2 1.8 1 1 0 0 0 .6.2H21a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.2.6z"/></svg><span>Settings</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1 1 0 0 0 .2 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.8.2 1 1 0 0 0-.2.6V21a2 2 0 0 1-4 0v-.1a1 1 0 0 0-1.8-.2 1 1 0 0 0-1.8-.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1 1 0 0 0-.2-1.8 1 1 0 0 0-.6-.2H3a2 2 0 0 1 0-4h.1a1 1 0 0 0 .2-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.8-.2 1 1 0 0 0 .2-.6V3a2 2 0 0 1 4 0v.1a1 1 0 0 0 1.8.2 1 1 0 0 0 1.8.2l.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 .2 1.8 1 1 0 0 0 .6.2H21a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.2.6z"/></svg><span>Settings</span>
             </button>
           </nav>
           <div className="p-5 border-t border-[var(--line)] text-[11px] text-[var(--muted)] leading-relaxed"><div className="font-semibold text-[var(--text)] mb-1">Local-first</div>Projects and media are saved on this device.</div>
@@ -136,6 +136,19 @@ export default function App() {
   return (
     <>
       {isDesktop ? <DesktopShell>{pages}</DesktopShell> : mobileShell}
+
+      <div className="pwa-actions">
+        {pwa.canInstall && !pwa.standalone && (
+          <button className="btn btn-sm btn-primary pwa-action" onClick={() => pwa.install()}>
+            <Download size={14} /> Install app
+          </button>
+        )}
+        {pwa.updateAvailable && (
+          <button className="btn btn-sm pwa-action" onClick={pwa.applyUpdate} disabled={pwa.updating}>
+            <RefreshCw size={14} className={pwa.updating ? 'animate-spin' : ''} /> {pwa.updating ? 'Updating' : 'Update available'}
+          </button>
+        )}
+      </div>
 
       <div className="toast-wrap">
         {error && <div className="toast error"><AlertCircle size={18} className="shrink-0 mt-0.5"/><div className="flex-1 text-sm">{error}</div><button onClick={()=>setError(null)} className="p-1 text-[#a44d43]"><X size={16}/></button></div>}

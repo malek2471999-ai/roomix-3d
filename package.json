@@ -1,24 +1,17 @@
 {
   "name": "roomix-3d",
   "private": true,
-  "version": "1.2.1",
+  "version": "2.0.0",
+  "description": "ROOMIX 3D - local-first 3D room planner delivered as an installable Progressive Web App.",
+  "homepage": "https://malek2471999-ai.github.io/roomix-3d/",
   "scripts": {
-    "dev": "vite --port 5174",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
+    "dev": "vite --host 127.0.0.1 --port 5174",
+    "build": "tsc -b && vite build && npm run check:pwa",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc -b",
-    "electron:dev": "wait-on http://localhost:5174 && electron src/electron-main.js",
-    "electron:build": "npm run build && node scripts/copy-electron.cjs && electron-builder build --win --publish never",
-    "build:web": "tsc -b && vite build",
-    "build:electron-main": "node scripts/copy-electron.cjs",
-    "dist:win:nsis": "npm run build:web && npm run build:electron-main && electron-builder --win nsis --x64 --publish never",
-    "dist:win:msix": "npm run build:web && npm run build:electron-main && electron-builder --win appx --x64 --publish never",
-    "dist:win": "npm run build:web && npm run build:electron-main && electron-builder --win nsis appx --x64 --publish never"
+    "check:pwa": "node scripts/check-pwa.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "^9.2.0",
-    "@capacitor/cli": "^9.2.0",
-    "@capacitor/core": "^9.2.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@tailwindcss/vite": "^4.3.5",
@@ -27,7 +20,6 @@
     "idb": "^8.0.4",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.92.0",
-    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
@@ -35,104 +27,16 @@
     "uuid": "^14.0.3",
     "zustand": "^5.1.0"
   },
-  "productName": "ROOMIX 3D",
-  "description": "Premium 3D room planner for interior design. Local-first desktop and web app.",
-  "main": "dist/electron/main.js",
-  "files": [
-    "dist/**/*",
-    "public/**/*"
-  ],
-  "build": {
-    "appId": "com.roomix3d.roomix3d",
-    "productName": "ROOMIX 3D",
-    "copyright": "Copyright ? 2024-2026 ROOMIX 3D Team",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-    "directories": {
-      "output": "release",
-      "buildResources": "build"
-    },
-    "files": [
-      "dist/**/*",
-      "public/**/*",
-      "package.json"
-    ],
-    "extraMetadata": {
-      "main": "dist/electron/main.js"
-    },
-    "asar": true,
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "appx",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "public/icon.ico",
-      "publisherName": [
-        "ROOMIX 3D Team"
-      ],
-      "legalTrademarks": "ROOMIX 3D",
-      "executableName": "ROOMIX3D",
-      "signAndEditExecutable": true
-    },
-    "nsis": {
-      "artifactName": "ROOMIX-3D-Setup-${version}-x64.exe",
-      "oneClick": false,
-      "perMachine": false,
-      "allowElevation": true,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": "always",
-      "createStartMenuShortcut": true,
-      "shortcutName": "ROOMIX 3D",
-      "uninstallDisplayName": "ROOMIX 3D",
-      "installerIcon": "public/icon.ico",
-      "uninstallerIcon": "public/icon.ico",
-      "deleteAppDataOnUninstall": false,
-      "include": "build/installer.nsh"
-    },
-    "appx": {
-      "artifactName": "ROOMIX-3D-${version}-x64.msix",
-      "identityName": "Roomix3D.Roomix3D",
-      "applicationId": "Roomix3D",
-      "publisher": "CN=ROOMIX 3D Team, O=ROOMIX 3D Team, L=Algiers, C=DZ",
-      "publisherDisplayName": "ROOMIX 3D Team",
-      "displayName": "ROOMIX 3D",
-      "backgroundColor": "#f4f1ec",
-      "showNameOnTiles": true,
-      "languages": [
-        "en-US"
-      ]
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "malek2471999-ai",
-        "repo": "roomix-3d"
-      }
-    ]
-  },
-  "plugins": [],
   "devDependencies": {
+    "@types/node": "^20.19.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^30.0.0",
-    "electron-builder": "^23.6.0",
     "typescript": "^5.9.3",
-    "vite": "^7.1.0",
-    "wait-on": "^9.5.1"
+    "vite": "^7.1.0"
   },
   "author": {
     "name": "ROOMIX 3D Team",
     "email": "support@roomix3d.app"
   },
-  "homepage": "https://github.com/malek2471999-ai/roomix-3d",
   "repository": {
     "type": "git",
     "url": "https://github.com/malek2471999-ai/roomix-3d.git"
