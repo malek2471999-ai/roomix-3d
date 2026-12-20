@@ -135,13 +135,6 @@ export default function ScanPage() {
     setAcceptedCount(accepted);
     setRejectedCount(rejected);
 
-    // Update coverage based on accepted image count
-    if (accepted >= 7) setCoverage('complete');
-    else if (accepted >= 5) setCoverage('walls');
-    else if (accepted >= 4) setCoverage('side');
-    else if (accepted >= 3) setCoverage('front');
-    else setCoverage('front');
-
     setReconstruction({ status: 'analyzing', progress: 50, message: `Media validated: ${accepted} accepted, ${rejected} rejected.` });
 
     const result = await AIProviderFactory.processReconstruction('browser-vision', images);
@@ -149,9 +142,12 @@ export default function ScanPage() {
     const imgCount = proj?.media.filter((m) => m.type === 'image').length ?? 0;
     const vidCount = proj?.media.filter((m) => m.type === 'video').length ?? 0;
 
+    // Extract inlier count from result geometry
+    const resultInlierCount = result?.geometry?.inlierCount ?? 0;
+    
     // Handle SfM result with honest dimension reporting
-    if (result?.status === 'success' && result.geometry.confidence > 0) {
-      // SfM succeeded with some confidence - show actual metrics with honest disclaimer
+    if (result?.status === 'success' && result.geometry.confidence > 0 && resultInlierCount >= 30) {
+      // SfM succeeded with sufficient confidence - show actual metrics with honest disclaimer
       const inlierDensity = result.geometry.inlierDensity;
       const planeCount = result.geometry.planeCount || 0;
       const warnings: string[] = [];
@@ -172,7 +168,7 @@ export default function ScanPage() {
         status: 'ready',
         progress: 100,
         message: `AI analysis complete: ${accepted} photo(s) validated, ${rejected} rejected. ` +
-          `SfM pipeline: ${result.geometry.planeCount} images with features, ${result.geometry.inlierCount} total inliers. ` +
+          `SfM pipeline: ${planeCount} images with features, ${resultInlierCount} total inliers. ` +
           `Inlier density: ${(inlierDensity * 100).toFixed(0)}%. ` +
           `Feature coverage: ${planeCount} images. ` +
           `Room dimensions reported as 0m until manual scale calibration. ` +
@@ -196,6 +192,29 @@ export default function ScanPage() {
           `SfM pipeline could not extract sufficient features for reconstruction. ` +
           `Continue with manual room setup (fully functional) or import a GLB model below.`,
       });
+    }
+    
+    // Update coverage based on SfM results - not just image count
+    // Coverage reflects actual room coverage from feature tracks and plane detection
+    const inlierCount = result?.geometry?.inlierCount ?? 0;
+    if (result?.status === 'success' && inlierCount >= 30) {
+      // SfM succeeded with sufficient inliers - check plane coverage
+      const planeCount = result.geometry.planeCount || 0;
+      if (planeCount >= 5) setCoverage('complete');
+      else if (planeCount >= 3) setCoverage('walls');
+      else if (planeCount >= 2) setCoverage('doors-windows');
+      else setCoverage('side');
+    } else if (accepted >= 7) {
+      // Many accepted images but SfM didn't converge - partial coverage
+      setCoverage('furniture');
+    } else if (accepted >= 5) {
+      setCoverage('walls');
+    } else if (accepted >= 4) {
+      setCoverage('side');
+    } else if (accepted >= 3) {
+      setCoverage('front');
+    } else {
+      setCoverage('front');
     }
   };
 

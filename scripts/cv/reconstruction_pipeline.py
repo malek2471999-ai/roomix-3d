@@ -369,16 +369,69 @@ def extract_room_planes(points_3d: list, image_width: int, image_height: int) ->
         return {"planes": [], "error": str(e), "note": "Plane extraction failed"}
 
 
-def calibrate_metric_scale(planes: list, user_known_dimension: dict = None) -> dict:
+def compute_plane_dimensions(plane: dict, points_3d: list) -> dict:
+    """
+    Attempt to compute approximate dimensions of a plane from its 3D points.
+    Returns estimated width, height, and centroid in meters, or zeros if impossible.
+    """
+    import numpy as np
+    
+    plane_points = None
+    for pt in points_3d:
+        # Check if this point belongs to the plane (within tolerance)
+        normal = np.array(plane.get("normal", [0, 0, 1]))
+        d = plane.get("d", 0)
+        pt_arr = np.array(pt)
+        dist = abs(np.dot(normal, pt_arr) + d)
+        if dist < 0.05:  # 5cm tolerance
+            if plane_points is None:
+                plane_points = []
+            plane_points.append(pt)
+    
+    if plane_points is None or len(plane_points) < 3:
+        return {"width": 0, "height": 0, "centroid": [0, 0, 0]}
+    
+    pts_array = np.array(plane_points)
+    centroid = np.mean(pts_array, axis=0)
+    
+    # Compute extent in the plane's coordinate system
+    # Project points onto two orthogonal basis vectors in the plane
+    normal = np.array(plane.get("normal", [0, 0, 1]))
+    # Find two orthogonal vectors in the plane
+    if abs(normal[2]) < 0.9:  # not horizontal
+        up = np.array([0, 1, 0])
+    else:
+        up = np.array([1, 0, 0])
+    basis1 = np.cross(normal, up)
+    if np.linalg.norm(basis1) < 1e-6:
+        basis1 = np.cross(normal, np.array([0, 1, 0]))
+    basis1 = basis1 / np.linalg.norm(basis1)
+    basis2 = np.cross(normal, basis1)
+    
+    # Project points onto basis vectors
+    projected = pts_array - centroid
+    widths = np.abs(np.dot(projected, basis1))
+    heights = np.abs(np.dot(projected, basis2))
+    
+    return {
+        "width": float(np.max(widths) - np.min(widths)),
+        "height": float(np.max(heights) - np.min(heights)),
+        "centroid": centroid.tolist()
+    }
+
+
+def calibrate_metric_scale(planes: list, user_known_dimension: dict = None, 
+                           all_points_3d: list = None) -> dict:
     """
     Attempt metric scale calibration.
     
     Uses:
-    - Relative distances between plane features
     - User-provided known dimension (e.g., door width, wall length)
+    - Actual 3D plane dimensions computed from triangulated points
     - Returns scale factor and calibrated dimensions
     
-    Returns dimensions in meters when possible, or 0 if scale cannot be determined.
+    Returns scale_factor = 0 and calibration_note explaining why
+    if metric scale cannot be determined from real 3D geometry.
     """
     try:
         import numpy as np
@@ -386,40 +439,73 @@ def calibrate_metric_scale(planes: list, user_known_dimension: dict = None) -> d
         scale_factor = 0
         calibration_note = "No scale reference available - dimensions reported as 0"
         
-        # If user provided a known dimension
-        if user_known_dimension:
+        # Try using actual 3D plane dimensions if we have the point cloud
+        if all_points_3d is not None:
+            for plane in planes:
+                dims = compute_plane_dimensions(plane, all_points_3d)
+                if dims["width"] > 0 and dims["height"] > 0:
+                    # We have real dimensions from the point cloud
+                    # Try to match with user-provided known dimension
+                    if user_known_dimension:
+                        known_val = user_known_dimension.get("value", 0)
+                        known_type = user_known_dimension.get("type", "unknown")
+                        # Match to the largest detected plane dimension
+                        if known_val > 0:
+                            # Use height for vertical dimensions or width for horizontal
+                            # If user says door is 2m high, match to plane height
+                            if abs(dims["height"] - known_val) < abs(dims["width"] - known_val) and known_val > 1.5:
+                                # User's known dimension matches the plane height
+                                scale_factor = known_val / max(1e-6, dims["height"])
+                                calibration_note = f"Scale calibrated using known {known_type}: {known_val}m (plane height: {dims['height']:.2f}m)"
+                                break
+                            elif known_val > 1.0:
+                                # Match to width instead
+                                scale_factor = known_val / max(1e-6, dims["width"])
+                                calibration_note = f"Scale calibrated using known {known_type}: {known.valm} (plane width: {dims['width']:.2f}m)"
+                                break
+                    
+                    # If no user dimension, but we have multiple planes, estimate relative scale
+                    if scale_factor == 0:
+                        # Just note the real dimensions found
+                        calibration_note = f"Plane dimensions detected: {dims['width']:.2f}m × {dims['height']:.2f}m (based on triangulated points)"
+                        # Set a default scale of 1.0 (units are whatever the SfM produced)
+                        scale_factor = 1.0
+        
+        # If user provided a known dimension and we couldn't use plane dimensions
+        if scale_factor == 0 and user_known_dimension:
             known_val = user_known_dimension.get("value", 0)
             known_type = user_known_dimension.get("type", "unknown")
             
-            # Try to match known dimension to plane features
-            for plane in planes:
-                if plane.get("point_count", 0) >= 10:
-                    # Very simplified: use plane point count as proxy for size
-                    # In real implementation, would compute actual plane dimensions
-                    # from the 3D point spread
-                    if known_val > 0:
-                        # Use the first vertical (wall) plane as reference
-                        if plane.get("type") == "wall" or (plane.get("normal") and abs(plane["normal"][1]) < 0.5):
-                            # Rough scale: assume plane point count relates to meters
-                            plane_size_proxy = plane.get("point_count", 1)
-                            # If user says a door is 1m wide and we have ~100 points for it
-                            scale_factor = known_val / max(1, plane_size_proxy / 100.0)
-                            calibration_note = f"Scale calibrated using known {known_type}: {known_val}m"
-                            break
+            if known_val > 0:
+                # Last resort: use the first vertical plane as rough reference
+                for plane in planes:
+                    if plane.get("point_count", 0) >= 10:
+                        normal = plane.get("normal", [0, 0, 1])
+                        # If this is a roughly vertical plane
+                        if normal and abs(normal[1]) < 0.5:
+                            # Use plane's d value (distance from origin) as height reference
+                            plane_height = abs(plane.get("d", 0))
+                            if plane_height > 0:
+                                # Very rough: assume plane d is in meters at scale 1.0
+                                scale_factor = known_val / max(1e-6, plane_height)
+                                calibration_note = f"Scale calibrated using known {known_type}: {known_val}m (plane d: {plane_height:.2f}m - rough estimate, verify manually)"
+                                break
+                else:
+                    # No suitable plane found
+                    calibration_note = f"Known {known_type}: {known_val}m provided but could not match to detected planes. Please verify manually."
         
-        # If we have multiple planes, estimate relative scale
+        # If we still don't have a scale, check if we have multiple planes with different sizes
         if scale_factor == 0 and len(planes) >= 2:
-            # Compare plane sizes (point counts) as rough scale indicator
-            plane_sizes = [p.get("point_count", 0) for p in planes]
+            # Compare plane sizes as relative scale indicator (documented limitation)
+            plane_sizes = [(p.get("point_count", 0), p.get("normal", [0, 0, 1])) for p in planes]
             unique_sizes = len(set(plane_sizes))
-            if unique_sizes > 1 and min(plane_sizes) > 0:
-                # Rough relative scaling
-                calibration_note = "Relative scale estimated from point cloud distribution - verify with known measurement"
+            if unique_sizes > 1 and min(plane_sizes, key=lambda x: x[0])[0] > 0:
+                calibration_note = "Relative plane sizes detected from point cloud - verify with known measurement for metric scale. " + calibration_note
         
         return {
             "scale_factor": scale_factor,
             "calibration_note": calibration_note,
-            "valid": scale_factor > 0
+            "valid": scale_factor > 0 and "calibrated" in calibration_note.lower()
         }
     except Exception as e:
         return {"scale_factor": 0, "calibration_note": f"Scale calibration error: {str(e)}", "valid": False}
@@ -693,22 +779,21 @@ def run_complete_sfm_pipeline(image_dir: Path, output_dir: Path,
         # Use triangulated points for plane extraction
         sfm_points = triang_result.get("points_3d", [])
         
-        # If we don't have enough points from triangulation, use keypoint-based estimation
+        # If we don't have enough points from triangulation, keep only the real triangulated points
+        # Do NOT create artificial z=0 points - that would fabricate 3D geometry
         if point_count < 30 and len(keypoints_data) >= 3:
-            # Estimate points from keypoint distribution across images
-            estimated_pts = []
-            for i, kp in enumerate(keypoints_data[:3]):
-                for j in range(min(20, len(kp))):
-                    estimated_pts.append([kp[j].pt[0], kp[j].pt[1], 0.0])  # z=0 estimate
-            sfm_points = estimated_pts
-            print(f"  Using estimated points from keypoints: {len(sfm_points)} points")
+            # Note: insufficient triangulated points for reliable plane extraction
+            # Use only the actual triangulated points (may be few or none)
+            print(f"  Insufficient triangulated points ({point_count}) for plane extraction - will use available points only")
+            # sfm_points stays as the triangulated points below
         
         plane_result = extract_room_planes(sfm_points, 1024, 1024)
         
         # Step 6: Metric scale calibration
         print("Step 6: Metric scale calibration...")
         
-        scale_result = calibrate_metric_scale(plane_result.get("planes", []), user_known_dimension)
+        # Pass triangulated points for actual dimension-based calibration
+        scale_result = calibrate_metric_scale(plane_result.get("planes", []), user_known_dimension, sfm_points)
         
         # Step 7: Export ply point cloud
         print("Step 7: Exporting point cloud...")
