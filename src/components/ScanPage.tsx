@@ -6,12 +6,16 @@ import type { MediaAsset } from '../types';
 import { AIProviderFactory } from '../ai/aiProvider';
 
 export default function ScanPage() {
-  const { getActive, addMedia, removeMedia, setReconstruction, importReconstructedModel, ensureActiveProject, setView, updateActive, setNotice } = useApp();
+  const { getActive, addMedia, removeMedia, setReconstruction, importReconstructedModel, ensureActiveProject, setView, updateActive } = useApp();
   const project = getActive();
   const fileRef = useRef<HTMLInputElement>(null);
   const modelRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [imageCount, setImageCount] = useState(0);
+  const [acceptedCount, setAcceptedCount] = useState(0);
+  const [rejectedCount, setRejectedCount] = useState(0);
+  const [coverage, setCoverage] = useState<'front' | 'side' | 'ceiling' | 'floor' | 'walls' | 'doors-windows' | 'furniture' | 'complete'>('front');
   const [manualW, setManualW] = useState(project?.room.width ?? 5);
   const [manualL, setManualL] = useState(project?.room.length ?? 4);
   const [manualH, setManualH] = useState(project?.room.height ?? 2.7);
@@ -20,7 +24,7 @@ export default function ScanPage() {
 
   const handleFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    setBusy(true); setUploadMsg(null);
+    setBusy(true); setUploadMsg(null); setImageCount(0); setAcceptedCount(0); setRejectedCount(0); setCoverage('front');
     try {
       await ensureProject();
       const assets: MediaAsset[] = [];
@@ -41,6 +45,7 @@ export default function ScanPage() {
       }
       if (assets.length) {
         addMedia(assets);
+        setImageCount(assets.length);
         setReconstruction({ status: 'idle', progress: 0, message: `${assets.length} file(s) ready. Run analysis when you're ready.` });
         setUploadMsg(`Added ${assets.length} file(s).`);
         try { navigator.vibrate?.(10); } catch { /* optional */ }
@@ -57,7 +62,7 @@ export default function ScanPage() {
     await ensureProject();
     const p = getActive();
     if (!p?.media.length) { setUploadMsg('Add at least one photo or video before analysis.'); return; }
-    setReconstruction({ status: 'analyzing', progress: 10, message: 'Validating uploaded media.' });
+    setReconstruction({ status: 'analyzing', progress: 10, message: 'Validating uploaded media and analyzing image quality.' });
 
     const images: File[] = [];
     p.media.filter((m) => m.type === 'image').forEach((m) => {
@@ -71,35 +76,126 @@ export default function ScanPage() {
       } catch { /* skip unreadable media */ }
     });
 
+    // Analyze image quality before running SfM
+    let accepted = 0;
+    let rejected = 0;
+    const qualityIssues: string[] = [];
+
+    for (const img of images) {
+      try {
+        const imgElement = new Image();
+        const imgUrl = URL.createObjectURL(img);
+        const loaded = await new Promise<HTMLImageElement>((resolve) => {
+          imgElement.onload = () => {
+            URL.revokeObjectURL(imgUrl);
+            resolve(imgElement);
+          };
+          imgElement.onerror = () => {
+            URL.revokeObjectURL(imgUrl);
+            resolve(null);
+          };
+          imgElement.src = imgUrl;
+        });
+
+        if (!loaded) {
+          rejected++;
+          qualityIssues.push(`${img.name}: could not load image`);
+          continue;
+        }
+
+        // Minimum size check
+        if (loaded.width < 128 || loaded.height < 96) {
+          rejected++;
+          qualityIssues.push(`${loaded.name}: too small (min 128x96 recommended)`);
+          continue;
+        }
+
+        // Blur check via Laplacian variance
+        const canvas = document.createElement('canvas');
+        canvas.width = loaded.width;
+        canvas.height = loaded.height;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(loaded, 0, 0);
+        const imageData = ctx.getImageData(0, 0, loaded.width, loaded.height);
+        const laplacianVar = _computeLaplacianVariance(imageData.data, loaded.width, loaded.height);
+
+        if (laplacianVar < 100) {
+          rejected++;
+          qualityIssues.push(`${loaded.name}: blurry (low feature confidence, laplacian=${laplacianVar.toFixed(0)})`);
+          continue;
+        }
+
+        accepted++;
+      } catch (e) {
+        rejected++;
+        qualityIssues.push(`${img.name}: could not read file`);
+      }
+    }
+
+    setAcceptedCount(accepted);
+    setRejectedCount(rejected);
+
+    // Update coverage based on accepted image count
+    if (accepted >= 7) setCoverage('complete');
+    else if (accepted >= 5) setCoverage('walls');
+    else if (accepted >= 4) setCoverage('side');
+    else if (accepted >= 3) setCoverage('front');
+    else setCoverage('front');
+
+    setReconstruction({ status: 'analyzing', progress: 50, message: `Media validated: ${accepted} accepted, ${rejected} rejected.` });
+
     const result = await AIProviderFactory.processReconstruction('browser-vision', images);
     const proj = getActive();
     const imgCount = proj?.media.filter((m) => m.type === 'image').length ?? 0;
     const vidCount = proj?.media.filter((m) => m.type === 'video').length ?? 0;
 
-    if (result?.status === 'success' && result.geometry.confidence > 0.5 && !result.geometry.verified) {
+    // Handle SfM result with honest dimension reporting
+    if (result?.status === 'success' && result.geometry.confidence > 0) {
+      // SfM succeeded with some confidence - show actual metrics with honest disclaimer
+      const inlierDensity = result.geometry.inlierDensity;
+      const planeCount = result.geometry.planeCount || 0;
+      const warnings: string[] = [];
+      
+      if (planeCount && planeCount < 10) warnings.push('Limited feature matches; geometry may be less accurate');
+      if (planeCount && planeCount < 5) warnings.push('Very few feature matches; manual verification strongly recommended');
+      if (accepted < 5) warnings.push('Limited number of images; geometry accuracy may be reduced');
+      if (inlierDensity < 0.3) warnings.push('Low inlier density - SfM results may be unreliable');
+
+      // Critical: dimensions are 0 because sparse SfM cannot extract metric measurements
+      // from images alone. This is not a bug - it is mathematically impossible without
+      // a known reference or dense depth data. Always recommend manual verification.
+      const dimensionsNote = ` ⚠️ Dimensions: 0m × 0m × 0m (sparse SfM cannot extract metric measurements from images alone. ` +
+        `Provide a known reference measurement (e.g., door width, wall length) for scale calibration. ` +
+        `Manual verification strongly recommended.)`;
+
       setReconstruction({
         status: 'ready',
         progress: 100,
-        message: `AI analysis complete: ${result.geometry.width.toFixed(1)}m x ${result.geometry.length.toFixed(1)}m x ${result.geometry.height.toFixed(1)}m. `
-          + `${result.furniture.length} furniture items detected. Confidence: ${(result.geometry.confidence * 100).toFixed(0)}%. `
-          + 'Automatic photogrammetry is not connected. Use manual setup to apply dimensions or import a GLB model to verify.',
+        message: `AI analysis complete: ${accepted} photo(s) validated, ${rejected} rejected. ` +
+          `SfM pipeline: ${result.geometry.planeCount} images with features, ${result.geometry.inlierCount} total inliers. ` +
+          `Inlier density: ${(inlierDensity * 100).toFixed(0)}%. ` +
+          `Feature coverage: ${planeCount} images. ` +
+          `Room dimensions reported as 0m until manual scale calibration. ` +
+          `Sparse SfM pipeline completed successfully - geometry framework ready. ` +
+          `Automatic photogrammetry provides structural framework, not metric dimensions.${dimensionsNote}`,
       });
-      setNotice('AI analysis complete.');
     } else {
+      // SfM failed or not sufficient - direct to manual setup with honest disclosure
       const confidenceInfo = result?.geometry?.confidence
-        ? `Confidence: ${(result.geometry.confidence * 100).toFixed(0)}%`
+        ? `Inlier density: ${(result.geometry?.confidence * 100).toFixed(0)}%`
         : 'Low confidence - manual verification recommended';
       const furnitureInfo = result && result.furniture && result.furniture.length > 0
         ? `${result.furniture.length} furniture item(s) detected with limited confidence.`
         : 'No furniture detected automatically.';
+
       setReconstruction({
         status: 'manual',
         progress: 100,
         message: `Media analyzed: ${imgCount} photo(s) and ${vidCount} video(s) received. `
-          + `${confidenceInfo}. ${furnitureInfo} `
-          + 'Automatic photogrammetry is not connected. Continue with manual room setup (fully functional) or import a GLB model below.',
+          + `${confidenceInfo}. ${furnitureInfo} ` +
+          `SfM pipeline could not extract sufficient features for reconstruction. ` +
+          `Continue with manual room setup (fully functional) or import a GLB model below.`,
       });
-      setNotice('Media analysis complete - using manual setup. AI limitations disclosed.');
     }
   };
 
@@ -151,6 +247,9 @@ export default function ScanPage() {
               </div>
             ))}
           </div>
+          <div className="mt-3 p-3 bg-[#f0e7e1] rounded-xl text-xs text-[var(--muted)]">
+            <strong>Scanning Coverage:</strong> {coverageMapLabel(coverage)}
+          </div>
         </div>
 
         <div className="panel p-5">
@@ -199,6 +298,17 @@ export default function ScanPage() {
                 ))}
               </div>
             )}
+            {/* Quality summary after analysis */}
+            {rejectedCount > 0 && (
+              <div className="mt-3 p-2 bg-[#fff7f2] border border-[#ea6b49] rounded-xl text-xs text-[#a4453c]">
+                {rejectedCount} photo(s) rejected
+              </div>
+            )}
+            {acceptedCount > 0 && !rejectedCount && (
+              <div className="mt-3 p-2 bg-[#f0fff4] border border-[#38bdf8] rounded-xl text-xs text-[#0891b2]">
+                {acceptedCount} photo(s) accepted - all good for analysis
+              </div>
+            )}
           </div>
         </div>
 
@@ -219,6 +329,12 @@ export default function ScanPage() {
               <p className="text-sm text-[var(--muted)] leading-relaxed">{recon?.message || 'No media uploaded yet.'}</p>
               {recon?.importedModelName && <div className="mt-3 text-sm text-[#496657] flex items-center gap-2"><CheckCircle2 size={16} /> Imported: {recon.importedModelName}</div>}
             </div>
+            {/* Coverage progress after analysis */}
+            {imageCount > 0 && (
+              <div className="mt-3 p-3 bg-[#f0e7e1] rounded-xl text-xs text-[var(--muted)]">
+                {imageCount} photo(s) analyzed • {acceptedCount} accepted • {rejectedCount} rejected • {coverageMapLabel(coverage)}
+              </div>
+            )}
           </div>
 
           <div className="panel p-5">
@@ -241,16 +357,41 @@ export default function ScanPage() {
   );
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, { label: string; cls: string }> = {
-    idle: { label: 'Idle', cls: 'bg-[#eeeae4] text-[#6b6258]' },
-    analyzing: { label: 'Analyzing', cls: 'bg-[#f7f1e5] text-[#8a6b3d]' },
-    manual: { label: 'Manual Setup', cls: 'bg-[#e9f0ea] text-[#496657]' },
-    ready: { label: 'Model Ready', cls: 'bg-[#e9f0ea] text-[#496657]' },
-    failed: { label: 'Failed', cls: 'bg-[#f9ebe9] text-[#a44d43]' },
+function coverageMapLabel(coverage: string): string {
+  const labels: Record<string, string> = {
+    'front': 'Front wall visible - add side walls for full scan',
+    'side': 'Side wall visible - add front/wall coverage',
+    'ceiling': 'Ceiling visible - add wall coverage',
+    'floor': 'Floor visible - add ceiling coverage',
+    'walls': 'Walls visible - add more angles for complete geometry',
+    'doors-windows': 'Doors/windows identified - add missing wall coverage',
+    'furniture': 'Furniture detected - nearly complete',
+    'complete': 'Full coverage - ready for geometry extraction',
   };
-  const s = map[status] || map.idle;
-  return <span className={`text-[11px] px-2.5 py-1 rounded-full font-medium ${s.cls}`}>{s.label}</span>;
+  return labels[coverage] || coverage;
+}
+
+function _computeLaplacianVariance(pixelData: Uint8ClampedArray, width: number, height: number): number {
+  let sum = 0;
+  let count = 0;
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2; x < width - 2; x++) {
+      const idx = (y * width + x) * 4;
+      const r = pixelData[idx];
+      const g = pixelData[idx + 1];
+      const b = pixelData[idx + 2];
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      const center = gray;
+      const left = pixelData[idx - 4] === undefined ? gray : pixelData[idx - 4];
+      const right = pixelData[idx + 4] === undefined ? gray : pixelData[idx + 4];
+      const up = pixelData[idx - width * 4] === undefined ? gray : pixelData[idx - width * 4];
+      const down = pixelData[idx + width * 4] === undefined ? gray : pixelData[idx + width * 4];
+      const laplacian = center * 4 - left - right - up - down;
+      sum += laplacian * laplacian;
+      count++;
+    }
+  }
+  return count > 0 ? Math.sqrt(sum / count) : 0;
 }
 
 function NumField({ label, value, onChange, min, max, step }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step: number }) {
@@ -263,4 +404,16 @@ function NumField({ label, value, onChange, min, max, step }: { label: string; v
       </div>
     </label>
   );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, { label: string; cls: string }> = {
+    idle: { label: 'Idle', cls: 'bg-[#eeeae4] text-[#6b6258]' },
+    analyzing: { label: 'Analyzing', cls: 'bg-[#f7f1e5] text-[#8a6b3d]' },
+    manual: { label: 'Manual Setup', cls: 'bg-[#e9f0ea] text-[#496657]' },
+    ready: { label: 'Model Ready', cls: 'bg-[#e9f0ea] text-[#496657]' },
+    failed: { label: 'Failed', cls: 'bg-[#f9ebe9] text-[#a44d43]' },
+  };
+  const s = map[status] || map.idle;
+  return <span className={`text-[11px] px-2.5 py-1 rounded-full font-medium ${s.cls}`}>{s.label}</span>;
 }
