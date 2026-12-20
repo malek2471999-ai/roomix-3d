@@ -1,84 +1,58 @@
-﻿# ROOMIX 3D — Mobile Premium
+﻿# ROOMIX 3D
 
-ROOMIX 3D is a local-first, mobile-first 3D room planner built with React, TypeScript, Vite, Tailwind CSS, Three.js, React Three Fiber, Drei, Zustand, and IndexedDB. It runs as an installable PWA and as an Android app via Capacitor.
+ROOMIX 3D is a local-first 3D room planner built with React, TypeScript, Vite, Three.js, React Three Fiber, Zustand, and IndexedDB. It runs as a web/PWA app and as a Windows desktop app (Electron).
 
-## Features
+## What works
 
-- **Premium mobile shell:** off-white / warm gray / charcoal palette, one restrained accent, safe-area support, portrait and landscape layouts, bottom navigation, and short first-run onboarding.
-- **Home:** large **Create New Room**, recent projects with thumbnails/status, **Scan My Room**, **Import Photos**, and **Create Manually** entry points.
-- **Real 3D editor:** Three.js/R3F room with one-finger orbit, two-finger zoom, pan, touch furniture selection/drag, rotate, resize, recolor, duplicate, delete, measurements on selection, wall visibility toggle, grid, and day/night lighting.
-- **Bottom toolbar:** Furniture, Walls, Floor, Lighting, Measure, and Export sheets that are usable on small screens.
-- **Furniture library:** Bedroom, Living Room, Kitchen, Office, Bathroom, and Decorations filters, search, favorites, thumbnails, dimensions, and one-tap add.
-- **Professional interactions:** undo/redo, autosave, local save, restore last project, custom confirmations, toasts, loading states, and empty states.
-- **Scan / upload workflow (honest):** camera capture where supported, multiple photo/video import, capture guidance, local media inspection progress, manual room setup fallback, and reconstructed `.glb/.gltf` import. No fake photogrammetry results are generated.
-- **PWA:** installable manifest, SVG + PNG icons, standalone display, offline core screens via Service Worker, and local data in IndexedDB.
-- **Android:** Capacitor project included; Debug APK published on the GitHub Releases page.
-- **Exports:** PNG screenshot, GLB export, JSON project export, and measurements report (.txt).
+- Real 3D room editor (orbit/pan/zoom, furniture placement, transform, materials, lighting, measurements).
+- Project management with local persistence (IndexedDB + local storage).
+- Import/export: PNG, GLB, JSON, measurements report.
+- Scan/import workflow: media upload, local analysis, GLB import, manual room setup fallback (no fake photogrammetry claims).
+- Windows desktop shell (Electron) and web/PWA mode.
 
-## Tech Stack
+## Windows distribution (production-ready packaging)
 
-- React + TypeScript + Vite 5
-- Tailwind CSS 4
-- Three.js + @react-three/fiber + @react-three/drei
-- Zustand (state, history, favorites, onboarding)
-- IndexedDB via `idb-keyval` (local persistence)
-- Capacitor + PWA Service Worker
+Build artifacts (from `npm run dist:win:nsis` / `npm run dist:win:msix`):
+- `release/ROOMIX-3D-Setup-<version>-x64.exe` (NSIS installer)
+- `release/ROOMIX-3D-<version>-x64.msix` (MSIX package)
 
-## Getting Started
+### Production signing (required)
 
-```bash
-npm install
-npm run dev
+Production releases must be signed with a certificate issued by a **publicly trusted code-signing CA**. Never use self-signed certificates for production. Do not ask end users to install certificates, run PowerShell, or change Windows security settings.
+
+CI signing uses GitHub Actions secrets (not committed):
+- `WINDOWS_CODESIGN_PFX_BASE64` (base64 PFX)
+- `WINDOWS_CODESIGN_PFX_PASSWORD`
+- `WINDOWS_APPX_PUBLISHER` (exact publisher DN for MSIX identity / Partner Center)
+
+Verification (CI/local):
+```powershell
+signtool verify /pa /all .\release\ROOMIX-3D-Setup-<version>-x64.exe
+Get-AuthenticodeSignature .\release\*.exe | Format-List Status,SignerCertificate,TimeStamperCertificate
+Get-AppxPackageSignature -PackagePath .\release\*.msix
 ```
 
-Then open the local URL shown by Vite (for example `http://127.0.0.1:5173`). On Android Chrome, use the browser menu → **Install app**. On iPhone Safari, use **Share → Add to Home Screen**.
+See `docs/windows-distribution.md` for the full packaging/signing/WDAC notes.
 
-## Build
+## Development
 
 ```bash
-npm run build
-npm run preview
+npm ci
+npm run dev            # Vite dev server (http://localhost:5174)
+npm run typecheck
+npm run build:web
+npm run dist:win:nsis  # Windows NSIS installer
+npm run dist:win:msix  # Windows MSIX package
 ```
 
-The production build emits `sw-precache.json` with the exact hashed asset list used by `public/sw.js` for offline startup.
-
-## Android APK
-
-Set `JAVA_HOME` and `ANDROID_HOME`, then:
+## Android (existing)
 
 ```bash
 cd android
 .\gradlew.bat assembleDebug --no-daemon
 ```
 
-The signed/debug output appears under `android/app/build/outputs/apk/debug/`.
-
 ## Notes
 
-- Projects and imported media are stored locally on your device; no account or cloud service is required.
-- Automatic photogrammetry / Gaussian splatting is an integration point. This version performs real local media inspection and supports importing a reconstructed GLB model, with manual setup as a fully functional fallback.
-
-## Windows Desktop App
-ROOMIX 3D can also be installed as a native Windows desktop application.
-
-### Installation
-1. Ensure [Node.js](https://nodejs.org/) (v20+) is installed
-2. Install dependencies: `npm install`
-3. Build and create the Windows installer: `npm run electron:build`
-4. The NSIS installer will be generated in the `release/` folder as `ROOMIX 3D Setup.exe`
-
-### Manual Installation from Release
-Pre-built Windows installers are available on the [GitHub Releases](https://github.com/malek2471999-ai/roomix-3d/releases) page.
-
-### Using the App
-- The app functions as a Progressive Web App (PWA) when run in a browser, with the original mobile-first layout
-- In Electron (or on wide screens), the integrated desktop studio UI is used: native-style titlebar, workspace navigation, toolbar, and an editor inspector for objects, transforms, materials, and quick-add
-- All features (3D editor, furniture library, AI Designer, project management, import/export) remain available
-- Phone camera connection: use **Connect Phone** in Scan Studio to start a session, then open the shared session URL on your phone and approve the pairing. Both devices must be on the same network.
-
-### Development
-- `npm run dev` — starts the Vite development server at `http://localhost:5174`
-- `npm run electron:dev` — starts Electron in development mode
-- `npm run typecheck` — runs the TypeScript project check without bundling
-- `npm run build` — type-checks and builds the production web assets
-- `npm run electron:build` — builds the React app, copies Electron entry files, and creates the Windows NSIS installer
+- Projects/media are stored locally on the device.
+- Windows Smart App Control / WDAC can block unknown/untrusted installers based on reputation/signing policy. This project does not bypass Windows security; use properly signed, trusted distribution (Microsoft Store / trusted CA signed release).

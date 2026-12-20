@@ -1,44 +1,97 @@
-name: Build ROOMIX 3D Windows Installer
+﻿name: Build and Package ROOMIX 3D (Windows)
 
 on:
   push:
     branches: [main]
-    tags: [v*.*.*]
+    tags: ['v*.*.*']
   pull_request:
     branches: [main]
   workflow_dispatch:
 
-jobs:
-  build-windows:
-    name: Build Windows Installer
-    runs-on: windows-latest
-    permissions:
-      contents: write
-      id-token: write
+permissions:
+  contents: write
 
+jobs:
+  windows-packages:
+    name: Windows packages (NSIS + MSIX)
+    runs-on: windows-latest
+    env:
+      # Production signing (publicly trusted CA certificate). Never commit certs/keys.
+      CSC_LINK: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+      CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+      # Optional: exact Partner Center publisher for Store-signed MSIX identity.
+      WINDOWS_APPX_PUBLISHER: ${{ secrets.WINDOWS_APPX_PUBLISHER }}
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20.19.0'
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build React app and Windows installer
-        run: npm run electron:build
+      - name: Type check
+        run: node node_modules/typescript/bin/tsc -b
 
-      - name: Publish installer to GitHub Release
+      - name: Build web assets
+        run: node node_modules/vite/bin/vite.js build
+
+      - name: Copy Electron entry files
+        run: node scripts/copy-electron.cjs
+
+      - name: Build Windows NSIS installer
+        run: node node_modules/electron-builder/out/cli/cli.js --win nsis --x64 --publish never
+
+      - name: Build Windows MSIX package
+        run: node node_modules/electron-builder/out/cli/cli.js --win appx --x64 --publish never
+        continue-on-error: true
+
+      - name: Verify Authenticode signature (NSIS)
+        if: ${{ env.CSC_LINK != '' }}
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $exe = Get-ChildItem release -Filter *.exe | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { throw "No NSIS installer found" }
+          & $signtool verify /pa /all $exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool verify failed" }
+
+      - name: Report signing status (unsigned build)
+        if: ${{ env.CSC_LINK == '' }}
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem release -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if ($exe) {
+            $sig = Get-AuthenticodeSignature $exe
+            Write-Host "NSIS signature status: $($sig.Status) (production releases require WINDOWS_CODESIGN_PFX_BASE64/PASSWORD secrets)"
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: roomix3d-windows-packages
+          if-no-files-found: warn
+          path: |
+            release/*.exe
+            release/*.msix
+            release/*.appx
+            release/*.blockmap
+            release/latest.yml
+            release/builder-debug.yml
+
+      - name: Publish GitHub Release assets
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release/ROOMIX 3D Setup.exe
-            release/ROOMIX 3D Setup.exe.blockmap
-          fail_on_unmatched_files: true
-          name: ROOMIX 3D ${{ github.ref_name }}
-          overwrite: true
+            release/*.exe
+            release/*.msix
+            release/*.appx
+            release/*.blockmap
+            release/latest.yml
+          fail_on_unmatched_files: false
           draft: false

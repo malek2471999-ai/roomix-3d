@@ -8,14 +8,18 @@ const crypto = require('crypto');
 const path = require('path');
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling the PWA
-if (require('electron-squirrel-startup')) {
-  app.quit();
+try {
+  if (require('electron-squirrel-startup')) {
+    app.quit();
+  }
+} catch (_) {
+  // electron-squirrel-startup is optional; ignore when not installed.
 }
 
 // Set the application ID for Windows
 app.setAppUserModelId('com.roomix3d.roomix3d');
 
-const isDevelopment = process.env.NODE_ENV !== 'production';
+const isDevelopment = !app.isPackaged && process.env.NODE_ENV !== 'production';
 
 // Pairing sessions are held in memory only. A session is a bearer credential:
 // the QR contains a random token, expires quickly, and requires desktop approval

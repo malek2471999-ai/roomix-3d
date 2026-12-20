@@ -31,6 +31,9 @@ function precacheManifest(): Plugin {
 }
 
 export default defineConfig({
+  // Absolute /assets paths work for web hosting, but Electron loads index.html
+  // from file:// and must resolve assets relative to the packaged dist folder.
+  base: './',
   plugins: [react(), tailwindcss(), precacheManifest()],
   build: {
     chunkSizeWarningLimit: 1500,
